@@ -71,7 +71,7 @@ steps = [step('wait', seconds=1), step('size', width=1540, height=950), step('ap
     step('clickMarker', name='containers-engine', fraction=.75), step('wait', seconds=.4), step('containersCheck', phase='kubernetes'),
     step('clickMarker', name='containers-engine', fraction=.25), step('wait', seconds=.4), step('containersCheck', phase='docker'),
     shot('docker-map'), step('clickMarker', name='container-node-docker:' + 'a' * 64), step('containersCheck', phase='selected'), shot('docker-details'),
-    step('clickMarker', name='containers-logs'), step('wait', seconds=.3), step('containersCheck', phase='logs'),
+    step('clickMarker', name='containers-logs', scroll=True), step('wait', seconds=.3), step('containersCheck', phase='logs'),
     step('captureMarker', name='container-output', path=str(root / 'container-logs.png')), step('key', code=53), step('wait', seconds=.4),
     step('clickMarker', name='containers-run'), step('wait', seconds=.4), step('assertMarker', name='container-creation-sheet'),
     step('captureMarker', name='container-creation-sheet', path=str(root / 'run-image.png')), step('clickMarker', name='container-create-submit'),
