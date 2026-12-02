@@ -149,54 +149,74 @@ struct WorkspaceHeader: View {
 
     private func tabButton(_ tab: AppModel.ProjectTab) -> some View {
         let selected = selection == tab
+        let isHovered = hovered == tab
+        let fill: Color = selected ? Theme.selection : (isHovered ? Theme.surface : .clear)
+        let stroke: Color = selected ? Theme.hairline : .clear
         let button = HStack(spacing: 4) {
-            Button { select(tab) } label: {
-                tabLabel(tab, selected: selected)
-            }
-            .buttonStyle(.plain)
-            .background(MiddleClickTarget { select(tab) })
-            .onDrag { WorkspaceTabDrag(projectID: project.id, panel: tab).itemProvider() }
-            .help(tab.title + (tab.hasShortcut ? " (" + tab.shortcutLabel + ")" : "") + ". Middle-click to open; drag to a workspace edge to split.")
-            .accessibilityLabel(tab.title + " tab")
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
+            tabSelectionButton(tab, selected: selected)
             if tab != .conversation {
-                Button { model.closeProjectTab(tab) } label: {
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
-                        .frame(width: 20, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
-                .opacity(selected || hovered == tab ? 1 : 0.5)
-                .help("Close \(tab.title) tab").accessibilityLabel("Close \(tab.title) tab")
-                #if DEBUG
-                    .background(DebugViewMarker(name: "workspace-close-" + tab.rawValue.lowercased()))
-                #endif
+                tabCloseButton(tab, highlighted: selected || isHovered)
             }
         }
         .padding(.leading, 10).padding(.trailing, tab == .conversation ? 10 : 4)
-        .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Theme.selection : hovered == tab ? Theme.surface : .clear))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Theme.hairline : .clear) }
+        .background(RoundedRectangle(cornerRadius: 12).fill(fill))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(stroke) }
         .onHover { hovered = $0 ? tab : nil }
-        .contextMenu {
-            ForEach(ProjectSplitEdge.allCases, id: \.self) { edge in
-                Button("Split \(tab.title) \(edge.rawValue)") {
-                    model.splitProjectTab(WorkspaceTabDrag(projectID: project.id, panel: tab), at: edge)
-                }
-                .disabled(openTabs.allSatisfy { $0 == tab })
-            }
-            Divider()
-            Button("Close Tab") { model.closeProjectTab(tab) }.disabled(tab == .conversation)
-            Button("Close Other Tabs") { model.closeOtherProjectTabs(keeping: tab) }.disabled(openTabs.count < 2)
-            Divider()
-            Button("Move Tab Left") { model.moveProjectTab(tab, offset: -1) }
-                .disabled(tab == .conversation || openTabs.firstIndex(of: tab) == 1)
-            Button("Move Tab Right") { model.moveProjectTab(tab, offset: 1) }
-                .disabled(tab == .conversation || openTabs.last == tab)
-        }
+        .contextMenu { tabContextMenu(tab) }
         #if DEBUG
             return button.background(DebugViewMarker(name: "workspace-tab-" + tab.rawValue.lowercased()))
         #else
             return button
         #endif
+    }
+
+    private func tabSelectionButton(_ tab: AppModel.ProjectTab, selected: Bool) -> some View {
+        let title = tab.title
+        let heading = tab.hasShortcut ? "\(title) (\(tab.shortcutLabel))" : title
+        let help = "\(heading). Middle-click to open; drag to a workspace edge to split."
+        let traits: AccessibilityTraits = selected ? .isSelected : []
+        return Button { select(tab) } label: {
+            tabLabel(tab, selected: selected)
+        }
+        .buttonStyle(.plain)
+        .background(MiddleClickTarget { select(tab) })
+        .onDrag { WorkspaceTabDrag(projectID: project.id, panel: tab).itemProvider() }
+        .help(help)
+        .accessibilityLabel("\(title) tab")
+        .accessibilityAddTraits(traits)
+    }
+
+    private func tabCloseButton(_ tab: AppModel.ProjectTab, highlighted: Bool) -> some View {
+        let title = "Close \(tab.title) tab"
+        let button = Button { model.closeProjectTab(tab) } label: {
+            Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
+                .frame(width: 20, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary)
+        .opacity(highlighted ? 1 : 0.5)
+        .help(title).accessibilityLabel(title)
+        #if DEBUG
+            return button.background(DebugViewMarker(name: "workspace-close-" + tab.rawValue.lowercased()))
+        #else
+            return button
+        #endif
+    }
+
+    @ViewBuilder private func tabContextMenu(_ tab: AppModel.ProjectTab) -> some View {
+        ForEach(ProjectSplitEdge.allCases, id: \.self) { edge in
+            Button("Split \(tab.title) \(edge.rawValue)") {
+                model.splitProjectTab(WorkspaceTabDrag(projectID: project.id, panel: tab), at: edge)
+            }
+            .disabled(openTabs.allSatisfy { $0 == tab })
+        }
+        Divider()
+        Button("Close Tab") { model.closeProjectTab(tab) }.disabled(tab == .conversation)
+        Button("Close Other Tabs") { model.closeOtherProjectTabs(keeping: tab) }.disabled(openTabs.count < 2)
+        Divider()
+        Button("Move Tab Left") { model.moveProjectTab(tab, offset: -1) }
+            .disabled(tab == .conversation || openTabs.firstIndex(of: tab) == 1)
+        Button("Move Tab Right") { model.moveProjectTab(tab, offset: 1) }
+            .disabled(tab == .conversation || openTabs.last == tab)
     }
 
     private func tabLabel(_ tab: AppModel.ProjectTab, selected: Bool) -> some View {
