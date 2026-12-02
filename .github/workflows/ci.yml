@@ -54,7 +54,6 @@ jobs:
 
   package:
     name: Signed package checks
-    needs: compatibility
     runs-on: macos-15
     timeout-minutes: 25
     env:
@@ -88,7 +87,6 @@ jobs:
 
   native-ui:
     name: Native workflow checks
-    needs: compatibility
     runs-on: macos-15
     timeout-minutes: 30
     env:
