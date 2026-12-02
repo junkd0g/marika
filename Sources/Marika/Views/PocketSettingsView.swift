@@ -11,7 +11,10 @@ struct PocketSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Connect Marika Pocket", isOn: Binding(get: { model.workspace.preferences.pocket?.enabled == true }, set: model.setPocketEnabled))
+                Toggle("Connect Marika Pocket", isOn: Binding(
+                    get: { model.workspace.preferences.pocket?.enabled == true },
+                    set: { enabled in model.setPocketEnabled(enabled) }
+                ))
                 Text("Use your iPhone over cellular or any internet connection. Read conversations, send messages and respond to tool approvals while Marika runs on your Mac.").font(.caption).foregroundStyle(.secondary)
                 if let error = model.pocket.error { Text(error).font(.caption).foregroundStyle(.red) }
                 if model.pocket.starting { ProgressView("Starting secure connection…") }

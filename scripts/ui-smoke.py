@@ -62,11 +62,13 @@ states = [json.loads(line.split("[driver] state ", 1)[1]) for line in lines if "
 assert states and all(state["items"] == 0 and state["draft"] == draft for state in states), "Hidden composer submitted or lost its draft"
 layouts = [json.loads(line.split("[driver] ui ", 1)[1]) for line in lines if "[driver] ui " in line]
 assert [layout["tab"] for layout in layouts] == ["Conversation", "Agents", "Conversation", "Conversation", "Conversation"], "Clicking a project tab did not switch panels"
+workspace_trailing_inset = 10  # The workspace card leaves a gutter at the edge of the window.
 for layout in layouts:
     tabs, composer, content = layout["tabs"], layout["composer"], layout["content"]
     assert tabs["x"] >= 0 and tabs["x"] + tabs["width"] <= layout["windowWidth"] + 1, "Project tabs are clipped"
     if layout["tab"] != "Conversation":
-        assert content["x"] + content["width"] >= layout["windowWidth"] - 1, "The chat inspector still reserves space in another tool"
+        expected_right_edge = layout["windowWidth"] - workspace_trailing_inset
+        assert abs(content["x"] + content["width"] - expected_right_edge) <= 1, "The chat inspector still reserves space in another tool"
     if composer:
         assert composer["height"] >= 30, "Multiline draft is clipped after switching tabs"
         used = layout["composerUsedHeight"]

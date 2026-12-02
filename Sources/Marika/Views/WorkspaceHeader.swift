@@ -151,16 +151,7 @@ struct WorkspaceHeader: View {
         let selected = selection == tab
         let button = HStack(spacing: 4) {
             Button { select(tab) } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: tab.symbol).font(.system(size: 12, weight: .medium))
-                    Text(tab.title).font(.system(size: 12.5, weight: selected ? .semibold : .medium)).lineLimit(1)
-                    if tab == .agents, activeAgents > 0 {
-                        Text(String(activeAgents)).font(.system(size: 9, weight: .semibold)).monospacedDigit()
-                            .padding(.horizontal, 4).padding(.vertical, 1).background(Theme.selection, in: Capsule())
-                    }
-                }
-                .foregroundStyle(selected ? Theme.ink : .secondary)
-                .frame(height: 36).contentShape(Rectangle())
+                tabLabel(tab, selected: selected)
             }
             .buttonStyle(.plain)
             .background(MiddleClickTarget { select(tab) })
@@ -206,6 +197,19 @@ struct WorkspaceHeader: View {
         #else
             return button
         #endif
+    }
+
+    private func tabLabel(_ tab: AppModel.ProjectTab, selected: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: tab.symbol).font(.system(size: 12, weight: .medium))
+            Text(tab.title).font(.system(size: 12.5, weight: selected ? .semibold : .medium)).lineLimit(1)
+            if tab == .agents, activeAgents > 0 {
+                Text(String(activeAgents)).font(.system(size: 9, weight: .semibold)).monospacedDigit()
+                    .padding(.horizontal, 4).padding(.vertical, 1).background(Theme.selection, in: Capsule())
+            }
+        }
+        .foregroundStyle(selected ? Theme.ink : Color.secondary)
+        .frame(height: 36).contentShape(Rectangle())
     }
 }
 
