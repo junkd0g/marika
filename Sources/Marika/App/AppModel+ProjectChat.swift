@@ -43,6 +43,9 @@ extension AppModel {
         guard target.pendingApproval == nil else {
             throw AgentError.launchFailed("This agent is waiting for approval. Open its chat to respond first.")
         }
+        if target.meta.agent == .gemini, target.isBusy {
+            throw AgentError.launchFailed("Wait for Gemini to finish its current turn. Your draft has been kept.")
+        }
         target.send(UserInput(text: routed.text, images: input.images))
         if source.draft.trimmingCharacters(in: .whitespacesAndNewlines) == input.text,
             source.draftImages == input.images {
@@ -52,3 +55,23 @@ extension AppModel {
         openAgentChat(target.id)
     }
 }
+
+#if MARIKA_APP_STORE
+extension AppModel {
+    var allowsStoreSharing: Bool { workspace.preferences.storeOpenAISharing == true }
+
+    func requireStoreSharing(for agent: AgentKind) throws {
+        guard agent == .codex else { throw AgentError.launchFailed("This edition includes Codex. Choose Codex to start a new task.") }
+        guard allowsStoreSharing else {
+            throw AgentError.launchFailed("To use AI, allow sharing with OpenAI in Settings → Agents.")
+        }
+    }
+
+    func setStoreSharing(_ allowed: Bool) {
+        setPreferences { $0.storeOpenAISharing = allowed }
+        if !allowed {
+            for session in controllers.values where session.isBusy { session.interrupt() }
+        }
+    }
+}
+#endif

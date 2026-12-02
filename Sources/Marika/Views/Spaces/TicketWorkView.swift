@@ -20,6 +20,8 @@ struct TicketWorkView: View {
     var navigate: (@escaping () -> Void) -> Void
     @State private var error: String?
     @State private var showsIncident = true
+    @State private var preparingPR = false
+    @State private var prDraft: TicketPullRequestDraft?
     private var ticket: SpaceTicket? { model.ticketLocation(ticketID)?.ticket }
     private var work: TicketWork? { ticket.flatMap(model.displayedTicketWork) }
 
@@ -117,6 +119,7 @@ struct TicketWorkView: View {
         if let ticket, let work { acceptance(ticket, work: work) }
         }
         .task(id: work?.sessionID) { if let work, model.workspace.sessions.contains(where: { $0.id == work.sessionID }) { await model.open(work.sessionID) } }
+        .sheet(item: $prDraft) { draft in TicketPullRequestView(draft: draft).environment(model) }
         .background(SpaceContentMarker(name: "ticket-work-view"))
     }
 
@@ -125,6 +128,22 @@ struct TicketWorkView: View {
             Divider()
             Label("Result accepted" + (ticket.status == .done ? " · Ticket Done" : ""), systemImage: "checkmark.circle.fill").font(.system(size: 12, weight: .medium)).foregroundStyle(.green)
                 .background(SpaceContentMarker(name: "ticket-work-accepted"))
+            if let request = work.pullRequest {
+                if let url = request.url { Link("Open draft PR #\(request.number)", destination: url) }
+                else { Text("Draft PR #\(request.number) created").font(.caption).foregroundStyle(.secondary) }
+            } else if !ticket.archived, work.sessionID == ticket.work?.last?.sessionID,
+                      let project = model.project(id: work.projectID), project.runtime == nil {
+                Button(preparingPR ? "Preparing…" : "Prepare PR…", systemImage: "arrow.triangle.branch") {
+                    preparingPR = true
+                    Task {
+                        defer { preparingPR = false }
+                        do { prDraft = try await model.prepareTicketPR(ticketID); error = nil }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }.buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true))
+                    .disabled(preparingPR)
+                    .background(SpaceContentMarker(name: "ticket-prepare-pr"))
+            }
         } else if work.sessionID == ticket.work?.last?.sessionID, work.result != nil {
             Divider()
             let issue = model.ticketAcceptanceIssue(ticket)

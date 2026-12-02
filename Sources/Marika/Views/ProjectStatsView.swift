@@ -14,7 +14,7 @@ struct ProjectStatsView: View {
     @State private var expanded: Set<String> = []
 
     private var provider: AgentKind { project.scanProvider ?? model.selectedSession?.agent ?? model.workspace.preferences.defaultAgent }
-    private var modelID: String? { project.scanProvider == nil ? model.selectedSession?.model : project.scanModel }
+    private var modelID: String? { project.scanModel }
     private var agent: SessionController? { project.statsAgentID.flatMap { model.controllers[$0] } }
     private var history: [CodeScan] { project.scans ?? [] }
     private var scan: CodeScan? { history.first { $0.id == selectedScanID } ?? history.last }
@@ -132,7 +132,7 @@ struct ProjectStatsView: View {
                 let selected = provider
                 model.updateProject(project.id) { $0.scanProvider = selected; $0.scanModel = value.isEmpty ? nil : value }
             })) {
-                Text("Agent default").tag("")
+                Text(model.defaultModelLabel(for: provider, workflow: .codeReview)).tag("")
                 let options = model.capabilities[provider]?.models.filter { $0.id != "default" } ?? []
                 ForEach(options) { Text($0.name).tag($0.id) }
                 if let modelID, !modelID.isEmpty, !options.contains(where: { $0.id == modelID }) { Text(modelID).tag(modelID) }
@@ -324,7 +324,7 @@ struct ProjectStatsView: View {
                 settings: AgentSettings(model: modelID, mode: session.mode),
                 prompt: """
                 Review this project's code health. First call project_scan_stats once and keep the returned scan.id. Use its inventory to orient yourself; generated and dependency files are separate from maintained source. Inspect application entrypoints, important handlers/services and related tests. Investigate correctness, reliability, performance, security boundaries and specific test gaps relevant to this codebase. Read at least several relevant files, trace suspected issues through callers, and verify evidence before reporting. Prioritize 3–8 concrete actionable findings if the evidence supports them. An empty findings list is valid. Do not invent risks, repeat TODO text as a bug, derive coverage or quality from line counts, or claim tests ran unless you ran them. Each finding requires an exact source excerpt, relative path and line, impact and a specific next action. Call project_publish_scan_review with scanID and a JSON review containing summary, inspectedFiles and findings per its schema. Summary should use at most three short sentences (600 characters) to explain the main engineering concerns and inspected scope. Keep project files unchanged. Finish with a concise result.
-                """, parentSessionID: session.id, isolated: false)
+                """, parentSessionID: session.id, isolated: false, modelWorkflow: .codeReview)
             selectedScanID = nil; severity = nil
             model.updateProject(project.id) { $0.statsAgentID = worker.id }
         } catch { failure = error.localizedDescription }
@@ -336,7 +336,8 @@ struct ProjectStatsView: View {
         defer { launching = false }
         do {
             let task = "Investigate this code-review finding, verify it against current code, and fix it if valid. Add a focused regression check where appropriate.\n\n\(finding.title)\n\(finding.path):\(finding.line)\nEvidence: \(finding.evidence)\nImpact: \(finding.impact)\nSuggested next step: \(finding.action)"
-            let worker = try await model.launchAgent(in: project, agent: provider, settings: AgentSettings(model: modelID, mode: session.mode), prompt: task, parentSessionID: session.id)
+            let worker = try await model.launchAgent(in: project, agent: provider, settings: AgentSettings(model: modelID, mode: session.mode),
+                prompt: task, parentSessionID: session.id, modelWorkflow: .codeReview)
             model.openAgentChat(worker.id)
         } catch { failure = error.localizedDescription }
     }

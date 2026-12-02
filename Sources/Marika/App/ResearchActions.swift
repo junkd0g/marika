@@ -8,7 +8,7 @@ extension AppModel {
         let id = UUID()
         let controller = try await launchAgent(in: project, agent: agent, settings: AgentSettings(mode: .plan),
             prompt: ResearchRun.prompt(question: question, focus: focus, id: id), isolated: false,
-            name: String(("Research: " + question).prefix(80)))
+            name: String(("Research: " + question).prefix(80)), modelWorkflow: .research)
         let run = ResearchRun(id: id, sessionID: controller.id, question: question, focus: focus)
         let active = Set(controllers.values.filter(\.isBusy).map(\.id))
         updateProject(project.id) { $0.research = ResearchRun.retained(($0.research ?? []) + [run], active: active) }

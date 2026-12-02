@@ -13,10 +13,16 @@ extension APICollection {
             guard let values = try JSONSerialization.jsonObject(with: Data((variables.isEmpty ? "{}" : variables).utf8)) as? [String: Any] else {
                 throw AgentError.launchFailed("GraphQL variables must be a JSON object.")
             }
-            let payload = try JSONSerialization.data(withJSONObject: ["query": document, "variables": values])
+            var request: [String: Any] = ["query": document, "variables": values]
+            if let name = entry.operationName, !name.isEmpty { request["operationName"] = name }
+            let payload = try JSONSerialization.data(withJSONObject: request)
             let fields = try parseHeaders(headers)
-            let hasType = fields.keys.contains { $0.lowercased() == "content-type" }
-            return try await send(base: base, path: entry.path, method: "POST", headers: hasType ? headers : headers + "\nContent-Type: application/json", body: String(decoding: payload, as: UTF8.self))
+            let names = Set(fields.keys.map { $0.lowercased() })
+            var requestHeaders = headers
+            if !names.contains("content-type") { requestHeaders += "\nContent-Type: application/json" }
+            if !names.contains("accept") { requestHeaders += "\nAccept: application/graphql-response+json, application/json;q=0.9" }
+            return try await send(base: base, path: entry.path, method: "POST", headers: requestHeaders,
+                                  body: String(decoding: payload, as: UTF8.self))
         }
         return try await send(base: base, path: entry.path, method: entry.method, headers: headers, body: entry.body ?? "")
     }
@@ -33,15 +39,21 @@ extension APICollection {
         if let proto = entry.protoFile {
             let file = try projectFile(proto, root: root)
             let directory = root.resolvingSymlinksInPath().standardizedFileURL
+            var importDirectories: [String] = []
             for path in (entry.importPaths ?? []) {
                 let dir = directory.appendingPathComponent(path).resolvingSymlinksInPath().standardizedFileURL
                 guard (dir.path == directory.path || dir.path.hasPrefix(directory.path + "/")),
                       (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
                     throw AgentError.launchFailed("Invalid proto import directory: " + path)
                 }
-                args += ["-import-path",dir.path]
+                importDirectories.append(dir.path)
             }
-            args += ["-import-path",directory.path,"-import-path",file.deletingLastPathComponent().path,"-proto",file.path]
+            importDirectories += [directory.path, file.deletingLastPathComponent().path]
+            var seen = Set<String>()
+            for path in importDirectories where seen.insert(path).inserted {
+                args += ["-import-path", path]
+            }
+            args += ["-proto", file.path]
         }
         var env = environment
         for (index, field) in try parseHeaders(headers).enumerated() {
@@ -51,9 +63,15 @@ extension APICollection {
         }
         let address = host.contains(":") && !host.hasPrefix("[") ? "[" + host + "]" : host
         let body = entry.body ?? ""
-        args += ["-d",body.isEmpty ? "{}" : body, address + ":" + String(url.port ?? (tls ? 443 : 80)), entry.path]
+        args += ["-d", "@", address + ":" + String(url.port ?? (tls ? 443 : 80)), entry.path]
+        let inputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("marika-rpc-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: inputDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: inputDirectory) }
+        let input = inputDirectory.appendingPathComponent("message")
+        try Data((body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : body).utf8).write(to: input, options: .withoutOverwriting)
         let start = Date()
-        let result = try await Command.run(binary, args, workingDirectory: root, environment: env, timeout: 35)
+        let result = try await Command.run(binary, args, workingDirectory: root, environment: env, timeout: 35,
+                                           outputLimit: 1_000_000, inputFile: input)
         let status = result.succeeded ? "OK" : "Failed (\(result.status))"
         return "gRPC \(status) · \(Int(Date().timeIntervalSince(start) * 1000)) ms\n\n" + String((result.output + result.errorOutput).prefix(1_000_000))
     }

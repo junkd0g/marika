@@ -14,10 +14,12 @@ struct MarikaApp: App {
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 600)
                 .task {
+                    guard !PocketDeviceSetup.requested else { return }
                     delegate.model = model
                     model.configureUpdater()
                     await model.bootstrap()
                     delegate.openPendingTaskActivity()
+                    delegate.openPendingTicket()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await model.refreshAgents() }
@@ -27,6 +29,12 @@ struct MarikaApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
         .commands { MarikaCommands(model: model) }
+
+        Window("About Marika", id: "about") {
+            AboutMarikaView()
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
 
         Window("Marika Updates", id: "updates") {
             UpdatesView().environment(model).frame(width: 620, height: 600)
@@ -56,8 +64,16 @@ struct MarikaApp: App {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor var model: AppModel?
     private var pendingActivity: (UUID, String)?
+    private var pendingTicketID: UUID?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if PocketDeviceSetup.requested {
+            Task {
+                do { try await PocketDeviceSetup.prepare(); exit(0) }
+                catch { fputs("Pocket setup failed: \(error.localizedDescription)\n", stderr); exit(1) }
+            }
+            return
+        }
         // UserNotifications requires an app bundle; a bare SwiftPM executable has no
         // bundle proxy and can raise an Objective-C exception before the UI opens.
         if Bundle.main.bundleURL.pathExtension == "app" {
@@ -83,6 +99,27 @@ struct MarikaApp: App {
         pendingActivity = nil
         model.openTaskActivity(eventID, projectID: projectID)
         NSApp.activate()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let id = urls.lazy.compactMap(TicketLink.ticketID).first else { return }
+        pendingTicketID = id
+        openPendingTicket()
+    }
+
+    func openPendingTicket() {
+        guard let model, model.isReady, let id = pendingTicketID else { return }
+        pendingTicketID = nil
+        if model.ticketLocation(id) != nil {
+            model.openTicket(id)
+            NSApp.windows.first { $0.title == "Marika" }?.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        } else {
+            let alert = NSAlert()
+            alert.messageText = "Ticket unavailable"
+            alert.informativeText = "This ticket could not be found in this Marika workspace."
+            alert.runModal()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -127,7 +164,9 @@ struct MarikaCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
-        CommandGroup(after: .appInfo) {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Marika") { openWindow(id: "about") }
+            Divider()
             Button("Check for Updates…") {
                 openWindow(id: "updates")
                 Task { await model.updates.check() }
@@ -255,9 +294,13 @@ struct MarikaCommands: Commands {
             }
             Divider()
             ForEach(AppModel.ProjectTab.allCases, id: \.self) { tab in
-                Button("Show \(tab.title)") { model.switchPanel(tab) }
-                    .keyboardShortcut(KeyEquivalent(Character(tab.shortcut)))
-                    .disabled(model.selectedSession == nil)
+                if tab.hasShortcut {
+                    Button("Show \(tab.title)") { model.switchPanel(tab) }
+                        .keyboardShortcut(KeyEquivalent(Character(tab.shortcut)))
+                        .disabled(model.selectedSession == nil)
+                } else {
+                    Button("Show \(tab.title)") { model.switchPanel(tab) }.disabled(model.selectedSession == nil)
+                }
             }
             Divider()
             Button("Back") {

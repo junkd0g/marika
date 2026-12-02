@@ -7,10 +7,32 @@
     extension DebugDriver {
         static func runInterfaceStep(_ step: JSONValue, _ model: AppModel) async throws -> Bool {
             switch step["op"]?.string {
+            case "pocketCheck":
+                try await pocketCheck(model, step: step)
+            case "iPhoneDevelopment":
+                try await iPhoneDevelopment(model, phase: step["phase"]?.string ?? "empty")
+            case "engineeringFeatures":
+                try await engineeringFeatures(model, phase: step["phase"]?.string ?? "fixture")
+            case "engineeringPanel":
+                guard let panel = ProjectPanel(rawValue: step["panel"]?.string ?? "") else { throw DriverError("Unknown engineering panel") }
+                model.switchPanel(panel)
             case "wait":
                 try await pause(step["seconds"]?.double ?? 1)
             case "open":
                 model.addProject(at: URL(fileURLWithPath: step["path"]?.string ?? ""))
+            case "projectPickerState":
+                let picker = ProjectFolderPicker(workspace: model.workspace, destination: model.selectedSpace)
+                let panel = picker.makePanel()
+                let url = step["path"]?.string.map { URL(fileURLWithPath: $0) }
+                guard panel.prompt == step["prompt"]?.string, picker.otherSpaceHint(for: url) == step["hint"]?.string,
+                      panel.accessoryView != nil, panel.isAccessoryViewDisclosed else {
+                    throw DriverError("The folder picker did not identify the space or the matching folder")
+                }
+            case "openAbout":
+                guard let menu = NSApp.mainMenu?.items.first?.submenu else { throw DriverError("Missing app menu") }
+                menu.delegate?.menuNeedsUpdate?(menu); menu.update()
+                guard let item = menu.items.first(where: { $0.title == "About Marika" }), let action = item.action,
+                      NSApp.sendAction(action, to: item.target, from: item) else { throw DriverError("About Marika could not be opened") }
             case "settings":
                 let session = try await current(model)
                 var settings = session.meta.settings
@@ -340,6 +362,8 @@
                 NotificationCenter.default.post(name: openSettingsRequest, object: nil)
                 try await pause(1.5)
                 log("windows: \(NSApp.windows.map { "\($0.title)[\(Int($0.frame.width))x\(Int($0.frame.height)) visible=\($0.isVisible)]" })")
+            case "modelSettingsFixture":
+                try await checkModelSettings(model)
             case "quit":
                 await model.shutdown()
                 exit(0)

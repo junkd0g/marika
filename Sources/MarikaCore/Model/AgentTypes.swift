@@ -4,6 +4,7 @@ import Foundation
 public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
     case claude
     case codex
+    case gemini
 
     public static var availableProviders: [Self] {
         #if MARIKA_APP_STORE
@@ -20,6 +21,7 @@ public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .claude: "Claude Agent"
         case .codex: "Codex"
+        case .gemini: "Google Gemini"
         }
     }
 
@@ -27,6 +29,7 @@ public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .claude: "Claude"
         case .codex: "Codex"
+        case .gemini: "Gemini"
         }
     }
 
@@ -35,7 +38,12 @@ public enum AgentKind: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .claude: "claude"
         case .codex: "codex"
+        case .gemini: "agy"
         }
+    }
+
+    public var approvalModes: [ApprovalMode] {
+        self == .gemini ? [.ask, .acceptEdits, .plan] : ApprovalMode.allCases
     }
 }
 
@@ -48,6 +56,10 @@ public enum ApprovalMode: String, Codable, CaseIterable, Sendable, Identifiable 
     case bypass
 
     public var id: String { rawValue }
+
+    public func supported(by agent: AgentKind) -> Self {
+        agent.approvalModes.contains(self) ? self : .ask
+    }
 
     /// Names differ by agent where the behaviour does. Each agent's controls work differently, and
     /// a label must never promise more than that agent delivers.
@@ -79,6 +91,12 @@ public enum ApprovalMode: String, Codable, CaseIterable, Sendable, Identifiable 
             "A safety check reviews each action and asks when unsure"
         case (.auto, .codex):
             "Reads any file. Changes the project and temp folders without asking, except protected folders such as .git. Anything else is blocked unless the agent asks and you approve"
+        case (.ask, .gemini), (.auto, .gemini), (.bypass, .gemini):
+            "Review tool actions that Antigravity’s permission rules ask you to approve."
+        case (.acceptEdits, .gemini):
+            "Antigravity allows workspace edits and asks for other actions under its permission rules."
+        case (.plan, .gemini):
+            "Antigravity explores the workspace and prepares a plan."
         case (.bypass, _):
             "No checks at all. Only for disposable environments"
         }

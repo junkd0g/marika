@@ -56,14 +56,38 @@
             case "apiRequestsTest":
                 try await DebugAPIChecks.requests(model)
                 log("Local API requests passed")
+            case "apiProtocolDraft":
+                guard DebugFixtureSettings.value("MARIKA_DATA") != nil,
+                      let project = model.selectedProject, let api = model.projectRuntimeTools[project.id]?.api,
+                      let id = api.selectedRequestID, var draft = api.drafts[id] else { throw DriverError("API fixture request missing") }
+                if let method = step["method"]?.string, draft.method != method { throw DriverError("Wrong protocol selected") }
+                if let body = step["body"]?.string { draft.body = body }
+                if let variables = step["variables"]?.string { draft.variables = variables }
+                if let name = step["operationName"]?.string { draft.operationName = name }
+                if let headers = step["headers"]?.string { draft.headers = headers }
+                if let proto = step["protoFile"]?.string { draft.protoFile = proto }
+                if let imports = step["imports"]?.string { draft.protoImportPaths = imports }
+                api.drafts[id] = draft
             case "apiClickSend":
-                guard let window = window(), let view = window.contentView, let button = marker(in: view, named: "api-send") else { throw DriverError("Send control not found") }
+                guard let window = window(), let view = window.contentView, let button = marker(in: view, named: "api-send"),
+                      let project = model.selectedProject, let api = model.projectRuntimeTools[project.id]?.api,
+                      let id = api.selectedRequestID else { throw DriverError("Send control not found") }
+                let previous = api.result(for: id)?.id
                 try click(button, in: window)
+                let failure = step["failure"]?.bool == true
                 for _ in 0..<100 {
-                    if marker(in: view, named: "api-response-ok") != nil { return true }
+                    if let result = api.result(for: id), result.id != previous {
+                        guard result.primary.isFailure == failure,
+                              step["bodyContains"]?.string.map(result.primary.body.contains) ?? true,
+                              step["statusContains"]?.string.map(result.primary.status.contains) ?? true else {
+                            throw DriverError("Unexpected API response: " + result.primary.status)
+                        }
+                        let markerName = failure ? "api-response" : "api-response-ok"
+                        if marker(in: view, named: markerName) != nil { return true }
+                    }
                     try await pause(0.1)
                 }
-                throw DriverError("No successful response in API view")
+                throw DriverError("No new response in API view")
             case "apiGenerate", "apiCompose", "apiRequest":
                 guard let project = model.selectedProject else { throw DriverError("no project") }
                 let api = model.projectRuntimeTools[project.id]?.api ?? APIWorkspace()

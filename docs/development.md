@@ -93,6 +93,10 @@ draft preservation, release notes and update states using fixtures. Add `MARIKA_
 to also check the public GitHub releases endpoint. The live request sends no AI prompts or
 conversation data and is optional so routine UI checks can run offline.
 
+`python3 scripts/ui-usage.py` checks the Usage dashboard with synthetic saved results, period
+filters, token and cost charts, and restoration after restart. It captures wide and compact
+layouts in light and dark appearances without making provider requests.
+
 `python3 scripts/ui-recovery.py` checks deleted-file drafts, backup recovery, corrupt-data
 protection, retrying failed transcript saves, and restoration of partial streaming output
 after an exit without a shutdown save. It uses synthetic events and a mock agent.
@@ -262,6 +266,9 @@ a provisioning profile, set `MARIKA_PROVISIONING_PROFILE` to its path.
 Run `scripts/build-app.sh release` to produce `build/app-store/Marika.pkg`. App Store
 Connect needs the published privacy policy URL and a working review account for live
 Codex sign-in. Validate provider login and project-folder reopening on a clean Mac.
+The [Mac App Store submission guide](mac-app-review.md) includes listing copy, reviewer
+steps and release-owner checks. The Store fixture exercises consent before sending,
+an authorized chat turn and withdrawal of permission.
 
 Set `MARIKA_APP_OUTPUT=/absolute/path/Marika.app` when running `scripts/build-app.sh release`
 to build a separate bundle without replacing `build/Marika.app`. The destination must end in
@@ -291,6 +298,10 @@ what each mode really does.
 CI tests Xcode 26.3 on macOS 15 and Xcode 26.6 on macOS 26. A separate job builds and verifies the signed app and update package; another runs the isolated native workflows, including Design, import, containers and layouts. **Release readiness** fails unless all three gates succeed. Failed UI runs retain logs and screenshots. `DEVELOPER_DIR` is carried through to commands launched by Marika so the selected toolchain applies consistently.
 
 Run `python3 scripts/ui-checks.py --artifacts /path/to/results` after a debug build. It retains the normal macOS temporary directory for WebKit/compiler subprocesses, then copies fixture screenshots and logs to the requested folder. No agent account is used by those fixture checks.
+
+`python3 scripts/ui-iphone-development.py` checks native iPhone project creation, build UI,
+device access gating and settings persistence with fixtures. The optional live Xcode check is
+documented in [iPhone development](iphone-development.md#verification); it operates a simulator.
 
 `Tests/Fixtures/DesignImport` contains runnable SwiftUI, Compose Desktop, HTML, React and Vue examples. Build Marika in debug mode, then run `python3 scripts/benchmark-design-import.py --source all --agent claude` for the opt-in live CLI benchmark. Add `--references-only` to render the fixtures without calling an agent. React and Vue use Node/npm, SwiftUI uses the macOS toolchain, and Compose Desktop uses a compatible JDK and Gradle (override Gradle with `MARIKA_BENCHMARK_GRADLE`). The benchmark generates a framework-specific reference, reports editable label coverage and file links, and exports the imported viewport and pixel difference image.
 

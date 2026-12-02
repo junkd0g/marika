@@ -224,8 +224,11 @@ private struct ProjectJobEditor: View {
             HStack {
                 Picker("Agent", selection: $draft.agent) { ForEach(AgentKind.availableProviders) { Text($0.shortName).tag($0) } }
                 Picker("Model", selection: Binding(get: { draft.model ?? "" }, set: { draft.model = $0.isEmpty ? nil : $0 })) {
-                    Text("Agent default").tag("")
+                    Text(model.defaultModelLabel(for: draft.agent, workflow: .scheduledJobs)).tag("")
                     ForEach(model.capabilities[draft.agent]?.models.filter { $0.id != "default" } ?? []) { Text($0.name).tag($0.id) }
+                    if let id = draft.model, !id.isEmpty, model.capabilities[draft.agent]?.models.contains(where: { $0.id == id }) != true {
+                        Text(id).tag(id)
+                    }
                 }
             }
             .onChange(of: draft.agent) { _, _ in draft.model = nil }

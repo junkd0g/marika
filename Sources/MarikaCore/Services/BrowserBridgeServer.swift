@@ -7,7 +7,9 @@ public final class BrowserBridgeServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "app.marika.browser-bridge")
     private let token: String
+    private let path: String
     private let handler: @Sendable (JSONValue) async -> JSONValue
+    private let responseStatus: @Sendable (JSONValue) -> Int
 
     private final class StartWaiter: @unchecked Sendable {
         private let lock = NSLock()
@@ -22,11 +24,14 @@ public final class BrowserBridgeServer: @unchecked Sendable {
         }
     }
 
-    public init(token: String, handler: @escaping @Sendable (JSONValue) async -> JSONValue) throws {
+    public init(token: String, port: UInt16 = 0, path: String = "/browser", responseStatus: @escaping @Sendable (JSONValue) -> Int = { _ in 200 }, handler: @escaping @Sendable (JSONValue) async -> JSONValue) throws {
         self.token = token
+        guard path.hasPrefix("/"), path.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "/-_".contains($0)) }) else { throw BrowserError.message("Invalid local endpoint path.") }
+        self.path = path
         self.handler = handler
+        self.responseStatus = responseStatus
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port) ?? .any)
         listener = try NWListener(using: parameters)
     }
 
@@ -36,7 +41,7 @@ public final class BrowserBridgeServer: @unchecked Sendable {
             listener.stateUpdateHandler = { [weak self] state in
                 switch state {
                 case .ready:
-                    if let port = self?.listener.port { waiter.finish(.success("http://127.0.0.1:\(port.rawValue)/browser")) }
+                    if let port = self?.listener.port, let path = self?.path { waiter.finish(.success("http://127.0.0.1:\(port.rawValue)\(path)")) }
                     else { waiter.finish(.failure(BrowserError.message("Browser bridge has no port."))) }
                 case .failed(let error): waiter.finish(.failure(error))
                 case .cancelled: waiter.finish(.failure(CancellationError()))
@@ -68,7 +73,7 @@ public final class BrowserBridgeServer: @unchecked Sendable {
                     let parts = header.split(separator: ":", maxSplits: 1)
                     if parts.count == 2 { fields[String(parts[0]).lowercased()] = parts[1].trimmingCharacters(in: .whitespaces) }
                 }
-                guard headers.first == "POST /browser HTTP/1.1", fields["authorization"] == "Bearer \(self.token)",
+                guard headers.first == "POST \(self.path) HTTP/1.1", fields["authorization"] == "Bearer \(self.token)",
                     let length = fields["content-length"].flatMap(Int.init), length >= 0, length <= 1_000_000
                 else { self.respond(connection, status: 401, body: [:]); return }
                 if buffer.count - boundary.upperBound >= length {
@@ -76,7 +81,7 @@ public final class BrowserBridgeServer: @unchecked Sendable {
                     guard let request = try? JSONValue(parsing: body) else { self.respond(connection, status: 400, body: [:]); return }
                     Task {
                         let response = await self.handler(request)
-                        self.respond(connection, status: 200, body: response)
+                        self.respond(connection, status: self.responseStatus(response), body: response)
                     }
                     return
                 }

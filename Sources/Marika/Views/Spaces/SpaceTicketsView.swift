@@ -9,11 +9,14 @@ struct SpaceTicketsView: View {
     @State private var priority: SpaceTicket.Priority?
     @State private var projectID: UUID?
     @State private var listLayout = false
+    @State private var showsAICreation = false
+    @State private var creationChatID: UUID?
     private var editingID: UUID? {
         get { model.spaceTicketSelections[spaceID] }
         nonmutating set { model.spaceTicketSelections[spaceID] = newValue }
     }
     private var space: ProjectSpace { model.workspace.spaces.first { $0.id == spaceID } ?? model.selectedSpace }
+    private var canCreateWithAI: Bool { model.workspace.projects(in: spaceID).contains { $0.runtime == nil } }
     private var tickets: [SpaceTicket] {
         space.tickets.filter { $0.archived == archived && (priority == nil || $0.priority == priority) &&
             (projectID == nil || $0.projectID == projectID) && (query.isEmpty || $0.searchableText.localizedStandardContains(query)) }
@@ -26,6 +29,11 @@ struct SpaceTicketsView: View {
                     .buttonStyle(WorkspaceButtonStyle(kind: .quiet))
                     .background(archived ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
                     .background(SpaceContentMarker(name: "space-ticket-show-archive"))
+                Button("Create with AI", systemImage: "sparkles") { showsAICreation = true }
+                    .buttonStyle(WorkspaceButtonStyle())
+                    .disabled(!canCreateWithAI)
+                    .help(canCreateWithAI ? "Describe a ticket for your project's agent to create." : "Add a local project to create tickets with AI.")
+                    .background(SpaceContentMarker(name: "space-ticket-create-ai"))
                 Button("New Ticket", systemImage: "plus") { create(.todo) }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
                     .background(SpaceContentMarker(name: "space-ticket-new"))
             }
@@ -39,6 +47,15 @@ struct SpaceTicketsView: View {
                 let action = model.ticketNavigation; model.ticketNavigation = nil; action?()
             }) { ticket in
                 SpaceTicketEditor(spaceID: spaceID, ticketID: ticket.id).environment(model)
+            }
+            .sheet(isPresented: $showsAICreation, onDismiss: {
+                if let creationChatID {
+                    self.creationChatID = nil
+                    model.openAgentChat(creationChatID)
+                }
+            }) {
+                AgentTicketCreationSheet(spaceID: spaceID) { creationChatID = $0 }
+                    .environment(model)
             }
             .background(SpaceContentMarker(name: "space-tickets"))
             .onChange(of: model.workspace.projects(in: spaceID).map(\.id), initial: true) {
@@ -119,6 +136,7 @@ struct SpaceTicketsView: View {
                     Label(project.name, systemImage: "folder").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if !ticket.assignee.isEmpty { Label(ticket.assignee, systemImage: "person.crop.circle").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1) }
+                TicketMediaCount(ticket: ticket)
                 TicketWorkBadge(ticket: ticket)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
                 .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 12))
@@ -130,7 +148,7 @@ struct SpaceTicketsView: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(10)
                     .accessibilityLabel("Actions for " + ticket.key)
             }
-            .accessibilityLabel(ticket.key + ": " + ticket.displayTitle + ", " + ticket.status.rawValue)
+            .accessibilityLabel(ticket.key + ": " + ticket.displayTitle + ", " + ticket.status.rawValue + (ticket.media?.isEmpty == false ? ", media attached" : ""))
             .contextMenu { ticketActions(ticket) }
             .background(SpaceContentMarker(name: "space-ticket-" + ticket.id.uuidString))
     }
@@ -145,6 +163,7 @@ struct SpaceTicketsView: View {
                             Text(ticket.displayTitle).font(.system(size: 12)).lineLimit(2)
                             Spacer(minLength: 8)
                             Text(ticket.status.rawValue).font(.system(size: 10)).foregroundStyle(ticket.status.tint)
+                            TicketMediaCount(ticket: ticket)
                             TicketWorkBadge(ticket: ticket)
                             Image(systemName: ticket.priority.symbol).foregroundStyle(ticket.priority.tint)
                         }.padding(14).contentShape(Rectangle())
@@ -234,6 +253,7 @@ private struct SpaceTicketEditor: View {
                                     secondTitle: "Preview", secondSymbol: "eye")
                             }
                             descriptionEditor(ticket)
+                            TicketMediaSection(ticketID: ticketID, media: ticket.media ?? [])
                         }.frame(maxHeight: .infinity)
                         } else {
                             TicketWorkView(ticketID: ticketID, navigate: navigate).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -313,6 +333,14 @@ private struct SpaceTicketEditor: View {
                     label: { $0.flatMap(model.project(id:))?.name ?? "No project" }, symbol: "folder")
             }
             TicketNotesPicker(ticketID: ticketID, spaceID: spaceID, navigate: navigate)
+            if let source = ticket.agentSource, model.workspace.sessions.contains(where: { $0.id == source.sessionID }) {
+                Button("Open source conversation", systemImage: "bubble.left") {
+                    navigate {
+                        model.openAgentChat(source.sessionID)
+                        model.chatHistoryFocus = ChatHistoryFocus(sessionID: source.sessionID, itemID: source.messageID)
+                    }
+                }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            }
         }
     }
 
@@ -321,6 +349,19 @@ private struct SpaceTicketEditor: View {
     private func update(_ change: (inout SpaceTicket) -> Void) { model.updateSpaceTicket(ticketID, in: spaceID, change) }
     private func binding<Value>(_ path: WritableKeyPath<SpaceTicket, Value>, fallback: Value) -> Binding<Value> {
         Binding(get: { ticket?[keyPath: path] ?? fallback }, set: { value in update { $0[keyPath: path] = value } })
+    }
+}
+
+private struct TicketMediaCount: View {
+    let ticket: SpaceTicket
+
+    var body: some View {
+        if let media = ticket.media, !media.isEmpty {
+            Label(String(media.count), systemImage: "paperclip")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("\(media.count) media attachments")
+        }
     }
 }
 

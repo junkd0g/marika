@@ -56,6 +56,34 @@ public actor RepositoryActions {
             working.output.split(separator: "\0").map { ReviewChange(path: String($0), staged: false, untracked: false) } +
             untracked.output.split(separator: "\0").map { ReviewChange(path: String($0), staged: false, untracked: true) }
     }
+    public func remoteURL() async throws -> String { try await git(["remote", "get-url", "origin"]).output.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// A local preview of the committed branch. No fetch, push, or hosting request happens here.
+    public func pullRequestBranch(target: String? = nil) async throws -> PullRequestBranch {
+        let origin = try await remoteURL()
+        let source = try await git(["branch", "--show-current"]).output.trimmingCharacters(in: .newlines)
+        guard !source.isEmpty else { throw AgentError.launchFailed("Check out the branch with the reviewed work before preparing a PR.") }
+        let status = try await git(["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal", "-z"])
+        guard status.output.isEmpty else { throw AgentError.launchFailed("Commit the reviewed changes and clean up other local changes before preparing a PR.") }
+        let head = try await git(["rev-parse", "--verify", "HEAD^{commit}"]).output.trimmingCharacters(in: .newlines)
+        let remotePrefix = "refs/remotes/origin/"
+        let refs = try await git(["for-each-ref", "--format=%(refname)", remotePrefix]).output
+        let branches = refs.split(whereSeparator: \.isNewline).compactMap { ref -> String? in
+            guard ref.hasPrefix(remotePrefix) else { return nil }
+            let name = String(ref.dropFirst(remotePrefix.count))
+            return name == "HEAD" || name == source ? nil : name
+        }
+        let defaultRef = try await git(["symbolic-ref", "--quiet", remotePrefix + "HEAD"], checked: false).output.trimmingCharacters(in: .newlines)
+        let defaultBranch = defaultRef.hasPrefix(remotePrefix) ? String(defaultRef.dropFirst(remotePrefix.count)) : nil
+        guard let base = target ?? ([defaultBranch, "main", "master"].compactMap { $0 }.first(where: branches.contains) ?? branches.first),
+              branches.contains(base) else {
+            throw AgentError.launchFailed("Fetch origin and choose a target branch different from the branch with the reviewed changes.")
+        }
+        let baseCommit = try await git(["rev-parse", "--verify", remotePrefix + base + "^{commit}"]).output.trimmingCharacters(in: .newlines)
+        let diff = try await git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", baseCommit + "..." + head, "--"])
+        return PullRequestBranch(origin: origin, source: source, target: base, head: head, base: baseCommit,
+                                 targets: branches, files: diff.output.split(separator: "\0").map(String.init))
+    }
     public func patch(_ change: ReviewChange) async throws -> ReviewPatch {
         if change.untracked {
             let fingerprint = try await git(["hash-object", "--no-filters", "--", change.path]).output

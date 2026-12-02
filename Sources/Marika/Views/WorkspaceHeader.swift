@@ -95,7 +95,7 @@ struct WorkspaceHeader: View {
         Menu {
             ForEach(ProjectPanel.allCases.filter { $0 != .conversation }, id: \.self) { tab in
                 Button { select(tab) } label: {
-                    Label("\(tab.title)  ⌘\(tab.shortcut)", systemImage: tab.symbol)
+                    Label(tab.title + (tab.hasShortcut ? "  " + tab.shortcutLabel : ""), systemImage: tab.symbol)
                 }
             }
         } label: { Image(systemName: "plus").frame(width: 24, height: 30) }
@@ -165,7 +165,7 @@ struct WorkspaceHeader: View {
             .buttonStyle(.plain)
             .background(MiddleClickTarget { select(tab) })
             .onDrag { WorkspaceTabDrag(projectID: project.id, panel: tab).itemProvider() }
-            .help("\(tab.title) (⌘\(tab.shortcut)). Middle-click to open; drag to a workspace edge to split.")
+            .help(tab.title + (tab.hasShortcut ? " (" + tab.shortcutLabel + ")" : "") + ". Middle-click to open; drag to a workspace edge to split.")
             .accessibilityLabel(tab.title + " tab")
             .accessibilityAddTraits(selected ? [.isSelected] : [])
             if tab != .conversation {
@@ -225,6 +225,10 @@ private extension AppModel.ProjectTab {
         case .design: "square.on.circle"
         case .containers: "shippingbox"
         case .qa: "checklist"
+        case .devices: "iphone"
+        case .iphone: "swift"
+        case .workflows: "arrow.triangle.branch"
+        case .hosting: "point.3.connected.trianglepath.dotted"
         }
     }
 }

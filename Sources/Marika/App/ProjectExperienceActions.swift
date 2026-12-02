@@ -29,6 +29,10 @@ extension AppModel {
     }
     func prepareTurn(_ session: SessionController, input: UserInput) async throws {
         guard let project = project(for: session.meta) else { return }
+        if let id = session.meta.agentTask?.automationRunID, let run = workflowRun(id, projectID: project.id), run.active,
+           run.currentIndex.flatMap({ run.steps[$0].sessionID }) != session.id {
+            throw AgentError.launchFailed("Another workflow step owns this worktree. Continue or finish the workflow before sending a new turn here.")
+        }
         if let id = session.meta.agentTask?.designImportID {
             guard project.designImport?.id == id, project.designImport?.status == .running else {
                 throw DesignToolError("Start a new import from Design to analyze the project again.")
@@ -119,6 +123,9 @@ extension AppModel {
         }
     }
     func openRemote(_ machine: RemoteMachine, project: Project, agent: AgentKind? = nil) throws {
+        #if MARIKA_APP_STORE
+        if let agent { try requireStoreSharing(for: agent) }
+        #endif
         let arguments = try machine.arguments(command: agent.map { $0.executableName })
         ensureTerminal(for: project)
         projectRuntimeTools[project.id]?.terminal?.addRemote(arguments: arguments, name: machine.name, directory: project.url, environment: gitEnvironment)

@@ -57,6 +57,7 @@ public struct TicketWork: Codable, Equatable, Sendable, Identifiable {
     public let contextDigest: String
     public var result: Result?
     public var acceptedAt: Date?
+    public var pullRequest: TicketPullRequest?
 
     public struct Result: Codable, Equatable, Sendable {
         public let outcome: TurnSummary.Outcome

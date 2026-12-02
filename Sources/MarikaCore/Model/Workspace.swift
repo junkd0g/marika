@@ -8,6 +8,7 @@ public struct Project: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// Legacy filenames, retained for decoding older workspaces. Trust now requires matching digests.
     public var acceptedConfigFiles: [String]?
     public var acceptedConfigDigests: [String: String]?
+    public var acceptedGeminiConfigDigests: [String: String]?
     public var previewAddress: String?
     /// The project's main conversation, separate from task agents and older history.
     public var conversationSessionID: UUID?
@@ -18,6 +19,8 @@ public struct Project: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var scanModel: String?
     public var statsAgentID: UUID?
     public var apiCollection: APICollection?
+    public var manualAPIRequests: [APIEndpoint]?
+    public var apiRequests: [APIEndpoint] { (manualAPIRequests ?? []) + (apiCollection?.endpoints ?? []) }
     public var apiAgentID: UUID?
     public var apiPublisherID: UUID?
     public var apiDrafts: [String: APIEndpoint]?
@@ -45,6 +48,10 @@ public struct Project: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var designImportBatches: [DesignImportBatch]?
     public var containerHub: ContainerHubSettings?
     public var qa: QAProject?
+    public var deviceSettings: DeviceSettings?
+    public var iPhoneApp: IPhoneAppSettings?
+    public var workflows: [AutomationWorkflow]?
+    public var workflowRuns: [WorkflowRun]?
 
     public init(id: UUID = UUID(), path: String, name: String? = nil) {
         self.id = id
@@ -141,6 +148,8 @@ public struct AgentTask: Codable, Equatable, Hashable, Sendable {
     public var ticketID: UUID?
     /// Identifies a read-only UI reconstruction whose output must be reviewed before import.
     public var designImportID: UUID?
+    public var modelWorkflowID: String?
+    public var automationRunID: UUID?
 
     public init(prompt: String, parentSessionID: UUID? = nil) {
         self.prompt = prompt
@@ -200,6 +209,10 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var taskNotifications: Bool?
     /// Missing in older workspaces; existing projects skip first-run setup on upgrade.
     public var welcomeCompleted: Bool?
+    public var modelPreferences: [String: ProviderModelPreferences]?
+    public var storeOpenAISharing: Bool?
+    public var workflowWebhookPort: Int?
+    public var pocket: PocketSettings?
 
     public init(defaultAgent: AgentKind = .claude, defaultMode: ApprovalMode = .ask, claudeBilling: ClaudeBilling = .subscription) {
         self.defaultAgent = defaultAgent

@@ -98,6 +98,14 @@ import MarikaCore
             guard await model.save() else { throw TicketWorkError("Could not recover after failed acceptance") }
         case "accepted":
             guard ticket.status == .done, work.acceptedAt != nil, work.result?.verification?.succeeded == true else { throw TicketWorkError("Acceptance did not save Done and its checks") }
+        case "pr-preview":
+            let draft = try await model.prepareTicketPR(ticket.id)
+            guard draft.branch.source == "fix/welcome", draft.branch.target == "main", draft.branch.files == ["README.md"],
+                  draft.text.title == "PERSON-1: Improve the welcome screen",
+                  draft.text.body.contains(TicketLink.url(for: ticket.id).absoluteString),
+                  draft.text.body.contains("Passed"), work.pullRequest == nil else {
+                throw TicketWorkError("Draft PR did not carry the reviewed branch, ticket link and checks")
+            }
         case "isolated":
             model.updateSpaceTicket(ticket.id, in: location.spaceID) { $0.status = .inProgress }
             let draft = try model.ticketLaunchDraft(ticket.id)

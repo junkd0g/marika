@@ -82,7 +82,12 @@ extension AppModel {
 
     @discardableResult
     func shutdown(saveChanges: Bool = true) async -> Bool {
+        pocket.stop()
         isShuttingDown = true
+        workflowServer?.stop(); workflowServer = nil
+        let workflows = Array(workflowTasks.values)
+        workflows.forEach { $0.cancel() }
+        for workflow in workflows { await workflow.value }
         for flow in signIns.values { flow.stopWaiting() }
         if workspaceLoadFailed { return true }
         for controller in controllers.values { dirtyTranscripts.insert(controller.id) }

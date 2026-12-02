@@ -182,8 +182,9 @@ struct ProjectToolsView: View {
                         Button("Open workspace") {
                             if save() { Task { do { try await model.openRemoteWorkspace(WorkspaceRuntime(kind: .ssh, target: machine.host, directory: machine.directory), from: project); dismiss() } catch { self.error = error.localizedDescription } } }
                         }
-                        Button("Claude") { connect(machine, agent: .claude) }
-                        Button("Codex") { connect(machine, agent: .codex) }
+                        ForEach(AgentKind.availableProviders) { agent in
+                            Button(agent.shortName) { connect(machine, agent: agent) }
+                        }
                         Spacer()
                         Button("Remove", role: .destructive) { draft.remoteMachines?.removeAll { $0.id == machine.id } }
                     }

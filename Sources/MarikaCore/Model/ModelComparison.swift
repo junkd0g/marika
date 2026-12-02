@@ -38,6 +38,8 @@ public struct ComparisonSynthesis: Codable, Hashable, Sendable {
 }
 
 public struct ModelComparison: Codable, Hashable, Identifiable, Sendable {
+    public static let answerProviders: [AgentKind] = [.claude, .codex]
+
     public var id = UUID()
     public var date = Date()
     public var question: String
@@ -53,7 +55,13 @@ public struct ModelComparison: Codable, Hashable, Identifiable, Sendable {
         guard !question.isEmpty, question.count <= 6000 else { throw AgentError.launchFailed("Write a comparison question under 6,000 characters.") }
         self.question = question; self.synthesizer = synthesizer
     }
-    public func sessionID(for agent: AgentKind) -> UUID { agent == .claude ? claudeID : codexID }
+    public func sessionID(for agent: AgentKind) -> UUID? {
+        switch agent {
+        case .claude: claudeID
+        case .codex: codexID
+        case .gemini: nil
+        }
+    }
     public mutating func publish(_ json: String, callerID: UUID) throws {
         guard json.utf8.count <= 100_000 else { throw AgentError.launchFailed("Keep comparison reports under 100 KB.") }
         let data = Data(json.utf8)
@@ -77,9 +85,8 @@ public struct ModelComparison: Codable, Hashable, Identifiable, Sendable {
         """
     }
     public func synthesisPrompt() throws -> String {
-        guard answers["claude"] != nil, answers["codex"] != nil else { throw AgentError.launchFailed("Wait for both independent answers.") }
-        let snapshots = try AgentKind.allCases.map { agent in
-            let answer = answers[agent.rawValue]!
+        let snapshots = try Self.answerProviders.map { agent in
+            guard let answer = answers[agent.rawValue] else { throw AgentError.launchFailed("Wait for both independent answers.") }
             let sources = String(decoding: try JSONEncoder().encode(answer.sources), as: UTF8.self)
             let text = "Conclusion:\n" + answer.conclusion + "\nReasoning:\n" + answer.reasoning + "\nUncertainties:\n" + answer.uncertainties.joined(separator: "\n") + "\nSources:\n" + sources
             return agent.shortName + " answer snapshot (limited to 10,500 characters):\n" + String(text.prefix(10_500))

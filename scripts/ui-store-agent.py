@@ -19,6 +19,7 @@ entitlements = subprocess.check_output(["codesign", "-d", "--xml", "--entitlemen
 assert plistlib.loads(entitlements).get("com.apple.security.app-sandbox")
 sentinel = "Marika sandbox fixture completed."
 received = threading.Event()
+requests = []
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -33,6 +34,7 @@ class Provider(BaseHTTPRequestHandler):
         if not body:
             self.send_error(400)
             return
+        requests.append(body)
         received.set()
         message = dict(id="msg_1", type="message", role="assistant", status="completed",
                        content=[dict(type="output_text", text=sentinel, annotations=[])])
@@ -72,12 +74,24 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
         (data / "workspace.json").write_text(json.dumps(dict(projects=[dict(id=pid, path=str(project), name="Sample", conversationSessionID=sid)],
             sessions=[dict(id=sid, projectID=pid, agent="codex", title="Sample chat", mode="ask", createdAt=date, updatedAt=date)])))
         driver = root / "steps.json"
-        driver.write_text(json.dumps([dict(op="send", text="Check the sample workspace."), dict(op="waitFor", what="idle", timeout=65), dict(op="quit")]))
+        driver.write_text(json.dumps([
+            dict(op="storeSharingDeniedTest"),
+            dict(op="send", text="Before permission sentinel"),
+            dict(op="storeSharing", allowed=True),
+            dict(op="send", text="Check the sample workspace."),
+            dict(op="waitFor", what="idle", timeout=65),
+            dict(op="storeSharing", allowed=False),
+            dict(op="send", text="After revocation sentinel"),
+            dict(op="quit")]))
         env = dict(MARIKA_DATA=str(data), MARIKA_DRIVER=str(driver), PATH="/usr/bin:/bin")
         result = subprocess.run([app / "Contents/MacOS/Marika"], env=env, capture_output=True, timeout=100)
         if result.returncode:
             raise RuntimeError(result.stderr.decode(errors="replace")[-2500:])
         transcripts = list((data / "transcripts").glob("*.json"))
         assert received.is_set() and any(sentinel in path.read_text() for path in transcripts), "Bundled agent did not finish the fixture turn."
+        for blocked in [b"Before permission sentinel", b"After revocation sentinel", b"Blocked task sentinel", b"Blocked completion sentinel"]:
+            assert all(blocked not in body for body in requests), "Codex received a prompt without permission."
+        assert any(b"Check the sample workspace." in body for body in requests)
+        assert json.loads((data / "workspace.json").read_text())["preferences"]["storeOpenAISharing"] is False
     server.shutdown()
-print("Sandboxed bundled Codex completed a chat turn against the local fixture and Marika saved its reply.")
+print("Sandboxed Codex delivered the authorized chat, saved its reply and withheld both prompts sent with sharing off.")

@@ -12,7 +12,7 @@ struct ProjectResearchHub: View {
             }.padding(12)
             Divider()
             switch model.researchSections[project.id] ?? "Research" {
-            case "Compare": ProjectComparisonView(project: project)
+            case "Compare" where AgentKind.availableProviders.contains(.claude): ProjectComparisonView(project: project)
             case "Knowledge": ProjectKnowledgeView(project: project)
             default: ProjectResearchView(project: project)
             }
@@ -21,7 +21,7 @@ struct ProjectResearchHub: View {
     private var sections: some View {
         WorkspaceTabPicker(title: "Research workspace",
                            selection: Binding(get: { model.researchSections[project.id] ?? "Research" }, set: { model.researchSections[project.id] = $0 }),
-                           options: ["Research", "Compare", "Knowledge"],
+                           options: AgentKind.availableProviders.contains(.claude) ? ["Research", "Compare", "Knowledge"] : ["Research", "Knowledge"],
                            label: { $0 == "Compare" ? "Compare models" : $0 }, fillsWidth: false)
             .background(SpaceContentMarker(name: "research-sections"))
     }
@@ -61,8 +61,8 @@ struct ProjectComparisonView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Text(run.question).font(.title3.bold()).textSelection(.enabled)
                         ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: 14) { answer(.claude, run: run).frame(minWidth: 280); answer(.codex, run: run).frame(minWidth: 280) }
-                            VStack(spacing: 14) { answer(.claude, run: run); answer(.codex, run: run) }
+                            HStack(alignment: .top, spacing: 14) { answer(.claude, id: run.claudeID, run: run).frame(minWidth: 280); answer(.codex, id: run.codexID, run: run).frame(minWidth: 280) }
+                            VStack(spacing: 14) { answer(.claude, id: run.claudeID, run: run); answer(.codex, id: run.codexID, run: run) }
                         }
                         synthesis(run)
                     }.padding(.bottom, 20)
@@ -80,8 +80,7 @@ struct ProjectComparisonView: View {
             Task { defer { starting = false }; do { selectedID = try await model.launchComparison(question, synthesizer: synthesizer, project: project); question = "" } catch { self.error = error.localizedDescription } }
         }.buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).disabled(starting || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
-    private func answer(_ agent: AgentKind, run: ModelComparison) -> some View {
-        let id = run.sessionID(for: agent)
+    private func answer(_ agent: AgentKind, id: UUID, run: ModelComparison) -> some View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(agent.shortName).font(.headline); Spacer()

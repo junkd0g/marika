@@ -4,6 +4,22 @@ import Testing
 @testable import MarikaCore
 
 struct ProjectSpaceTests {
+    @Test func sidebarOrderRepairsOlderDataAndPersistsIndependently() throws {
+        let work = try JSONDecoder().decode(ProjectSpace.self, from: Data("""
+            {"id":"\(UUID())","name":"Work","sidebarShortcuts":["design","unknown","design","tickets"]}
+            """.utf8))
+        #expect(work.sidebarShortcuts == [.design, .tickets, .attention, .notes, .containers, .api, .usage])
+        var workspace = Workspace(spaces: [.personal, work])
+        #expect(workspace.selectedSpace.sidebarShortcuts == SpaceSidebarShortcut.allCases)
+
+        workspace.moveSidebarShortcut(.api, to: .attention, in: ProjectSpace.personalID)
+        workspace.moveSidebarShortcut(.design, to: .api, in: work.id)
+        workspace.moveSidebarShortcut(.api, to: .api, in: ProjectSpace.personalID)
+        let restored = try JSONDecoder().decode(Workspace.self, from: JSONEncoder().encode(workspace))
+        #expect(restored.spaces[0].sidebarShortcuts == [.api, .attention, .notes, .tickets, .design, .containers, .usage])
+        #expect(restored.spaces[1].sidebarShortcuts == [.tickets, .attention, .notes, .containers, .api, .design, .usage])
+    }
+
     @Test func olderWorkspacesKeepEveryProjectAndConversation() throws {
         let first = UUID(), second = UUID(), session = UUID()
         let data = Data("""

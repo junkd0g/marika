@@ -19,14 +19,23 @@ struct ComposerView: View {
     @State private var imageError: String?
 
     private var capabilities: AgentCapabilities? { model.capabilities[session.meta.agent] }
+    private var modelWorkflow: ModelWorkflow { model.workspace.modelWorkflow(for: session.meta) }
+    private var modelID: String? {
+        model.workspace.preferences.resolvedModel(for: session.meta.agent, workflow: modelWorkflow,
+                                                 explicit: session.meta.model) ?? session.reportedModel
+    }
     private var selectedModel: ModelOption? {
         let models = capabilities?.models ?? []
-        return models.first { $0.id == (session.meta.model ?? session.reportedModel) }
+        return models.first { $0.id == modelID }
             ?? models.first(where: \.isDefault) ?? models.first
     }
     private var trimmedDraft: String { session.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool {
-        (!trimmedDraft.isEmpty || !session.draftImages.isEmpty) && (isAgentAvailable || trimmedDraft.hasPrefix("@")) && !isRoutingMessage && pendingImages == 0
+        #if MARIKA_APP_STORE
+        guard model.allowsStoreSharing else { return false }
+        #endif
+        if session.meta.agent == .gemini, session.isBusy, !trimmedDraft.hasPrefix("@") { return false }
+        return (!trimmedDraft.isEmpty || !session.draftImages.isEmpty) && (isAgentAvailable || trimmedDraft.hasPrefix("@")) && !isRoutingMessage && pendingImages == 0
             && (session.pendingApproval == nil || !trimmedDraft.isEmpty)
     }
 
@@ -38,6 +47,7 @@ struct ComposerView: View {
     }
 
     private var placeholder: String {
+        if session.meta.agent == .gemini, session.isBusy { return "Draft your next message…" }
         if session.pendingApproval != nil { return "Or tell the agent what to do instead…" }
         if session.isBusy { return "Add to this turn…" }
         return session.hasStarted ? "Ask a follow-up, or @mention an agent…" : "Ask anything, or describe a task…"
@@ -59,6 +69,9 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            #if MARIKA_APP_STORE
+            if !model.allowsStoreSharing { StoreSharingControl() }
+            #endif
             editorPanel
             HStack(spacing: 4) {
                 Text("Return to send")
@@ -266,12 +279,13 @@ struct ComposerView: View {
     @ViewBuilder
     private var modelMenu: some View {
         let models = capabilities?.models ?? []
-        if !models.isEmpty {
+        if !models.isEmpty || modelID != nil {
             Menu {
                 Button {
                     setModel(nil)
                 } label: {
-                    menuLabel("Default", isSelected: session.meta.model == nil)
+                    menuLabel(model.defaultModelLabel(for: session.meta.agent, workflow: modelWorkflow),
+                              isSelected: session.meta.model == nil)
                 }
                 Divider()
                 ForEach(models.filter { $0.id != "default" }) { option in
@@ -282,7 +296,8 @@ struct ComposerView: View {
                     }
                 }
             } label: {
-                Text(selectedModel?.name ?? "Default model").lineLimit(1).truncationMode(.middle).frame(maxWidth: 155)
+                Text(modelID.map { model.modelName($0, for: session.meta.agent) } ?? selectedModel?.name ?? "Default model")
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 155)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -355,7 +370,7 @@ struct ComposerView: View {
     private func modeMenu(showsTitle: Bool) -> some View {
         let agent = session.meta.agent
         return Menu {
-            ForEach(ApprovalMode.allCases) { mode in
+            ForEach(agent.approvalModes) { mode in
                 Button {
                     if mode == .bypass { isConfirmingBypass = true } else { setMode(mode) }
                 } label: {
@@ -544,12 +559,13 @@ struct ComposerView: View {
         session.draft = ""
     }
 
-    private func setModel(_ model: String?) {
+    private func setModel(_ id: String?) {
         var settings = session.meta.settings
-        settings.model = model
+        settings.model = id
         // Effort levels differ by model, and a stale one would be rejected.
         let models = capabilities?.models ?? []
-        let chosen = models.first { $0.id == model } ?? models.first(where: \.isDefault) ?? models.first
+        let resolved = model.workspace.preferences.resolvedModel(for: session.meta.agent, workflow: modelWorkflow, explicit: id)
+        let chosen = models.first { $0.id == resolved } ?? models.first(where: \.isDefault) ?? models.first
         if let effort = settings.effort, chosen?.efforts.contains(effort) == false { settings.effort = nil }
         if let tier = settings.serviceTier, chosen?.speedOptions.contains(where: { $0.id == ServiceTierOption.requestValue(tier) }) == false {
             settings.serviceTier = nil

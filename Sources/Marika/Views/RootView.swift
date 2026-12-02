@@ -54,6 +54,8 @@ struct RootView: View {
                     SpaceNotesView(spaceID: model.selectedSpace.id).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
                 } else if model.selectedSpace.section == .tickets {
                     SpaceTicketsView(spaceID: model.selectedSpace.id).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
+                } else if model.selectedSpace.section == .usage {
+                    UsageDashboardView().id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
                 } else if model.showsWelcome {
                     WelcomeView()
                 } else if let meta = model.selectedSession, let project = model.project(for: meta) {
@@ -180,6 +182,14 @@ private struct ProjectWorkspaceView: View {
                     }
                     if visible(.pipelines) {
                         place(ProjectPipelinesView(project: project), panel: .pipelines, size: geometry.size)
+                    }
+                    if visible(.devices), let devices = model.projectRuntimeTools[project.id]?.devices {
+                        place(ProjectDevicesView(project: project, workspace: devices, isVisible: visible(.devices)), panel: .devices, size: geometry.size)
+                    }
+                    if visible(.workflows) { place(ProjectWorkflowsView(project: project), panel: .workflows, size: geometry.size) }
+                    if visible(.iphone) { place(ProjectIPhoneAppView(project: project, workspace: model.iPhoneApp(for: project)), panel: .iphone, size: geometry.size) }
+                    if visible(.hosting), let hosting = model.projectRuntimeTools[project.id]?.hosting {
+                        place(ProjectGitHostingView(project: project, workspace: hosting), panel: .hosting, size: geometry.size)
                     }
                     if visible(.design), let canvas = model.designCanvases[project.id] {
                         place(ProjectDesignView(project: project, canvas: canvas), panel: .design, size: geometry.size)

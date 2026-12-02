@@ -139,7 +139,12 @@ import Testing
         let result = try await Command.run(URL(fileURLWithPath: "/bin/zsh"), [try #require(command).path], timeout: 5)
         #expect(result.status == 7 && result.output.contains("fixture-login"))
         let recorded = try String(contentsOf: URL(fileURLWithPath: executable.path + ".args"), encoding: .utf8)
-        #expect(recorded == (agent == .claude ? "auth\nlogin\n" : "login\n"))
+        let expected = switch agent {
+        case .claude: "auth\nlogin\n"
+        case .codex: "login\n"
+        case .gemini: "acp\n--login\n"
+        }
+        #expect(recorded == expected)
         try await wait(.failed, in: flow)
         #expect(flow.message?.contains("7") == true)
     }

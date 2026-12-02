@@ -182,11 +182,7 @@ final class PromptTextView: NSTextView {
     override func paste(_ sender: Any?) {
         let pasteboard = NSPasteboard.general
         // Text wins, because rich text copied from elsewhere often carries an image version too.
-        if pasteboard.string(forType: .string) == nil,
-            let image = NSImage(pasteboard: pasteboard),
-            let tiff = image.tiffRepresentation,
-            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-        {
+        if pasteboard.string(forType: .string) == nil, let png = pasteboard.pngImage() {
             onPasteImage?(png)
             return
         }

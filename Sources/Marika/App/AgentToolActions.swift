@@ -13,6 +13,14 @@ extension AppModel {
             let name = request["name"]?.string ?? ""
             let args = request["arguments"] ?? [:]
             switch name {
+            case "ios_project_info", "ios_create_app", "ios_build":
+                return try await performIPhoneTool(name, args: args, caller: caller, project: project)
+            case "device_list", "device_screenshot", "device_inspect", "device_action":
+                return try await performDeviceTool(name, args: args, caller: caller, project: project)
+            case "project_create_ticket":
+                let ticket = try await createAgentTicket(args, callerID: callerID, projectID: projectID)
+                return try toolResult(["key": .string(ticket.key), "id": .string(ticket.id.uuidString),
+                                       "title": .string(ticket.title), "status": .string(ticket.status.rawValue)])
             case "project_get_qa": return BrowserTools.text(String(decoding: try JSONEncoder().encode(qa(for: project).data), as: UTF8.self))
             case "project_publish_qa_cases": return try publishQACases(args, project: project, callerID: callerID)
             case "project_get_design": return try toolResult(DesignTools.snapshot(design(for: project).document))
@@ -57,7 +65,9 @@ extension AppModel {
         let callerID = caller.id, projectID = project.id
         guard let id = args["comparisonID"]?.string.flatMap(UUID.init(uuidString:)),
               var run = project.comparisons?.first(where: { $0.id == id }) else { throw AgentError.launchFailed("Use your assigned comparison ID.") }
-        guard run.synthesisID == callerID || run.sessionID(for: caller.agent) == callerID else { throw AgentError.launchFailed("This comparison slot belongs to its original provider. Switch back before publishing.") }
+        guard run.synthesisID == callerID || run.sessionID(for: caller.agent) == callerID else {
+            throw AgentError.launchFailed("This comparison slot belongs to its original provider. Switch back before publishing.")
+        }
         try run.publish(args["report"]?.string ?? "", callerID: callerID)
         updateComparison(id, projectID: projectID) { $0 = run }
         if run.answers.count == 2, run.synthesisID == nil {
@@ -171,8 +181,9 @@ extension AppModel {
                 guard let agent = AgentKind(rawValue: value) else { throw AgentError.launchFailed("Choose claude or codex.") }
                 kind = agent
             } else { kind = caller.agent }
-            let controller = try await launchAgent(in: project, agent: kind,
-                settings: AgentTaskPolicy.childSettings(agent: kind, parent: caller, model: args["model"]?.string),
+            var settings = AgentTaskPolicy.childSettings(agent: kind, parent: caller)
+            settings.model = args["model"]?.string
+            let controller = try await launchAgent(in: project, agent: kind, settings: settings,
                 prompt: args["task"]?.string ?? "", parentSessionID: callerID, isolated: args["isolated"]?.bool ?? true)
             return try toolResult(agentSnapshot(controller.meta))
         case "agent_list":

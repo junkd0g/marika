@@ -8,7 +8,8 @@ import Observation
 final class AppModel {
     typealias ProjectTab = ProjectPanel
     let updates = AppUpdates()
-    let signIns: [AgentKind: AgentSignIn] = [.claude: AgentSignIn(), .codex: AgentSignIn()]
+    let pocket = PocketWorkspace()
+    let signIns = Dictionary(uniqueKeysWithValues: AgentKind.availableProviders.map { ($0, AgentSignIn()) })
 
     @ObservationIgnored let folderAccess = ProjectFolderAccess()
     private(set) var workspace = Workspace()
@@ -82,6 +83,11 @@ final class AppModel {
         projectSettingsID = project.id
     }
     var runningSchedules = false
+    @ObservationIgnored var workflowTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var workflowServer: BrowserBridgeServer?
+    @ObservationIgnored var workflowServerGeneration = UUID()
+    var workflowEndpoint: String?
+    var workflowServerError: String?
     @ObservationIgnored var launchingJobs: Set<UUID> = []
     var visibleChatSessionIDs: Set<UUID> = []
     @ObservationIgnored var scheduler: Task<Void, Never>?
@@ -93,6 +99,8 @@ final class AppModel {
     var attentionFilter = "All updates"
     var launchingTickets: Set<UUID> = []
     var acceptingTickets: Set<UUID> = []
+    @ObservationIgnored var publishingTicketPRs: Set<UUID> = []
+    @ObservationIgnored var agentTicketWrites: [AgentTicketSource: Task<SpaceTicket, Error>] = [:]
     @ObservationIgnored var ticketNavigation: (() -> Void)?
     var selectedAgentTaskIDs: [UUID: UUID] = [:]
     @ObservationIgnored var synthesizingComparisons: Set<UUID> = []
@@ -157,7 +165,10 @@ final class AppModel {
 
     @discardableResult
     func launchAgent(in project: Project, agent: AgentKind, settings: AgentSettings, prompt: String,
-                     parentSessionID: UUID? = nil, isolated: Bool = true, name: String? = nil, queueID: UUID? = nil, sessionID: UUID = UUID(), ticketLaunch: TicketAgentLaunch? = nil, designImportID: UUID? = nil, images: [ImageAttachment] = []) async throws -> SessionController {
+                     parentSessionID: UUID? = nil, isolated: Bool = true, name: String? = nil, queueID: UUID? = nil, sessionID: UUID = UUID(), ticketLaunch: TicketAgentLaunch? = nil, designImportID: UUID? = nil, images: [ImageAttachment] = [], modelWorkflow: ModelWorkflow? = nil, sharedWorkspace: AgentWorkspace? = nil, automationRunID: UUID? = nil) async throws -> SessionController {
+        #if MARIKA_APP_STORE
+        try requireStoreSharing(for: agent)
+        #endif
         if let ticketLaunch {
             guard !launchingTickets.contains(ticketLaunch.ticketID), !acceptingTickets.contains(ticketLaunch.ticketID) else { throw TicketWorkError("This ticket is already starting or accepting work.") }
             try validateTicketLaunch(ticketLaunch, projectID: project.id)
@@ -188,12 +199,16 @@ final class AppModel {
         meta.agentTask?.queueID = queueID
         meta.agentTask?.ticketID = ticketLaunch?.ticketID
         meta.agentTask?.designImportID = designImportID
+        meta.agentTask?.automationRunID = automationRunID
+        let workflow = modelWorkflow ?? meta.modelWorkflow
+        meta.agentTask?.modelWorkflowID = workflow.rawValue
         // A launched agent always gets a new chat; reusing an empty chat could replace a draft.
         launchingAgents.insert(meta.id)
         launchingProjects[meta.id] = project.id
         defer { launchingAgents.remove(meta.id); launchingProjects[meta.id] = nil }
         if isolated { meta.agentTask?.workspace = try await worktreeService.create(for: project.url, id: meta.id) }
-        if let workspace = meta.agentTask?.workspace, let command = project.tools?.setupCommand, !command.isEmpty {
+        if let sharedWorkspace { meta.agentTask?.workspace = sharedWorkspace }
+        if sharedWorkspace == nil, let workspace = meta.agentTask?.workspace, let command = project.tools?.setupCommand, !command.isEmpty {
             do { try await ProjectSetup.run(command: command, directory: URL(fileURLWithPath: workspace.workingPath), environment: gitEnvironment) }
             catch {
                 try? await worktreeService.discard(workspace, project: project.url)
@@ -201,7 +216,7 @@ final class AppModel {
             }
         }
         guard !Task.isCancelled, !isShuttingDown, self.project(id: project.id) != nil else {
-            if let workspace = meta.agentTask?.workspace { try? await worktreeService.discard(workspace, project: project.url) }
+            if sharedWorkspace == nil, let workspace = meta.agentTask?.workspace { try? await worktreeService.discard(workspace, project: project.url) }
             throw AgentError.launchFailed("Agent setup was cancelled or the project was removed.")
         }
         var previousTicketStatus: SpaceTicket.Status?
@@ -231,7 +246,7 @@ final class AppModel {
                 rollbackTicketWork(ticketLaunch.ticketID, sessionID: meta.id, previousStatus: previousTicketStatus)
             }
             deleteSession(meta.id)
-            if let workspace = meta.agentTask?.workspace { try? await worktreeService.discard(workspace, project: project.url) }
+            if sharedWorkspace == nil, let workspace = meta.agentTask?.workspace { try? await worktreeService.discard(workspace, project: project.url) }
             throw error
         }
     }
@@ -285,7 +300,7 @@ final class AppModel {
             return
         }
         #if MARIKA_APP_STORE
-        if workspace.projects.isEmpty { workspace.preferences.defaultAgent = .codex }
+        workspace.preferences.defaultAgent = .codex
         let missing = workspace.projects.indices.flatMap { folderAccess.restore(&workspace.projects[$0]) }
         if !missing.isEmpty {
             storageRecoveryNotice = "Choose Open Project or Attach Folder to restore access to these folders:\n" + missing.joined(separator: "\n")
@@ -299,8 +314,19 @@ final class AppModel {
         showsWelcome = workspace.preferences.welcomeCompleted == false
         welcomeAgent = workspace.preferences.defaultAgent
         shellEnvironment = await captureEnvironment()
+        if let ids = UserDefaults.standard.stringArray(forKey: "PocketPendingSharedProjects") {
+            let allowed = ids.compactMap(UUID.init(uuidString:)).filter { id in workspace.projects.contains { $0.id == id } }
+            if !allowed.isEmpty {
+                var settings = PocketSettings(); settings.enabled = true; settings.projectIDs = allowed
+                workspace.preferences.pocket = settings
+                UserDefaults.standard.removeObject(forKey: "PocketPendingSharedProjects")
+                scheduleSave()
+            }
+        }
         recoverTaskQueues()
         isReady = true
+        await recoverWorkflows()
+        await pocket.start(model: self)
         await refreshAgents()
         startScheduler()
     }
@@ -357,6 +383,10 @@ final class AppModel {
             statuses[.codex] = probe.status
             if let reported = probe.capabilities { capabilities[.codex] = reported }
             if let usage = probe.rateLimit { rateLimits[.codex] = usage }
+        case .gemini:
+            let probe = await GeminiCLI.probe(executable: executable, environment: environment)
+            statuses[.gemini] = probe.status
+            capabilities[.gemini] = probe.capabilities
         }
     }
 
@@ -401,7 +431,7 @@ final class AppModel {
             let key = billing == .apiKey ? Keychain.read(account: Keychain.anthropicAPIKey) : nil
             if billing == .apiKey { hasAnthropicAPIKey = key != nil }
             return ClaudeCLI.environment(base: shellEnvironment, billing: billing, apiKey: key)
-        case .codex:
+        case .codex, .gemini:
             return shellEnvironment
         }
     }
@@ -414,16 +444,23 @@ final class AppModel {
         #endif
         let selected = selectedSession
         let kind = selected?.agent ?? workspace.preferences.defaultAgent
+        if kind == .gemini, project.runtime != nil {
+            throw AgentError.launchFailed("Gemini suggestions are available in local projects.")
+        }
+        #if MARIKA_APP_STORE
+        try requireStoreSharing(for: kind)
+        #endif
         let environment = environment(for: kind)
         if kind == .claude, workspace.preferences.claudeBilling == .apiKey, environment["ANTHROPIC_API_KEY"] == nil {
             throw AgentError.launchFailed("Add your configured Claude API key in Settings before requesting suggestions.")
         }
         guard let executable = locate(kind, in: environment) else { throw AgentError.launchFailed("Install \(kind.shortName) to request suggestions.") }
         if kind == .claude { try confirmProjectConfig(for: project, workingDirectory: project.editorURL) }
+        if kind == .gemini { try confirmProjectConfig(for: project, workingDirectory: project.editorURL, agent: kind) }
         var launch = AgentLaunch(executable: executable, environment: environment, workingDirectory: project.editorURL,
-            settings: AgentSettings(model: selected?.model, mode: .plan))
+            settings: modelSettings(AgentSettings(mode: .plan), for: kind, workflow: .completion))
         launch.projectInstructions = "You provide brief code insertion suggestions. Never call tools or modify files."
-        let agent: any AgentSession = kind == .claude ? ClaudeSession(launch: launch) : CodexSession(launch: launch)
+        let agent = agentSession(kind, launch: launch)
         return try await CodeCompletion.request(agent: agent, prompt: CodeCompletion.prompt(path: path, text: text, offset: offset))
     }
 
@@ -528,23 +565,24 @@ final class AppModel {
     }
 
     func chooseProject() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Open Project"
-        panel.message = "Choose the folder your agent should work in."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        addProject(at: url)
+        let destination = selectedSpace
+        let picker = ProjectFolderPicker(workspace: workspace, destination: destination)
+        guard let url = picker.choose() else { return }
+        addProject(at: url, in: destination.id)
     }
 
     func addProject(at url: URL) {
+        addProject(at: url, in: selectedSpace.id)
+    }
+
+    private func addProject(at url: URL, in spaceID: UUID) {
+        guard workspace.spaces.contains(where: { $0.id == spaceID }) else { return }
         if workspace.projects.isEmpty && workspace.spaces.count == 1 { showsWelcome = true }
         let path = FilePath.resolved(url.path)
         let bookmark: Data?
         do { bookmark = try folderAccess.authorize(url) }
         catch { NSAlert(error: error).runModal(); return }
-        if let index = workspace.projects.firstIndex(where: { FilePath.resolved($0.path) == path }) {
+        if let index = workspace.projects.firstIndex(where: { $0.spaceID == spaceID && FilePath.resolved($0.path) == path }) {
             if let bookmark { workspace.projects[index].rememberFolderBookmark(bookmark, path: path); scheduleSave() }
             let existing = workspace.projects[index]
             openProject(existing)
@@ -552,31 +590,27 @@ final class AppModel {
         }
         var project = Project(path: path)
         if let bookmark { project.rememberFolderBookmark(bookmark, path: path) }
-        project.spaceID = selectedSpace.id
+        project.spaceID = spaceID
         workspace.projects.append(project)
         workspace.projects.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        presentProjectSpace(spaceID)
         newSession(in: project)
     }
 
-    /// Claude Code shows no trust prompt when driven by another app, and it loads a project's hooks
-    /// and MCP servers on its own, so that check falls to Marika. Codex needs none of this: threads
-    /// start read-only, which keeps a project's config switched off until the user trusts the folder
-    /// in Codex itself.
-    private func confirmProjectConfig(for project: Project, workingDirectory: URL) throws {
-        var found = try ProjectConfigTrust.snapshot(from: workingDirectory)
+    /// The agent can load hooks and MCP servers before its first tool request.
+    private func confirmProjectConfig(for project: Project, workingDirectory: URL, agent: AgentKind = .claude) throws {
+        var found = try ProjectConfigTrust.snapshot(from: workingDirectory, for: agent)
         for root in project.repositoryURLs where root != workingDirectory {
-            found.merge(try ProjectConfigTrust.snapshot(from: root)) { current, _ in current }
+            found.merge(try ProjectConfigTrust.snapshot(from: root, for: agent)) { current, _ in current }
         }
-        if workingDirectory != project.url {
-            found.merge(try ProjectConfigTrust.snapshot(from: project.url)) { current, _ in current }
-        }
-        let unseen = ProjectConfigTrust.changedFiles(in: found, accepted: project.acceptedConfigDigests)
+        let accepted = agent == .gemini ? project.acceptedGeminiConfigDigests : project.acceptedConfigDigests
+        let unseen = ProjectConfigTrust.changedFiles(in: found, accepted: accepted)
         guard !unseen.isEmpty else { return }
 
         let alert = NSAlert()
         alert.messageText = "Do you trust “\(project.name)”?"
         alert.informativeText = """
-            This folder has Claude configuration, which can run its own code when a session starts, \
+            This folder has \(agent.shortName) configuration, which can run its own code when a session starts, \
             such as hooks and MCP servers:
 
             \(unseen.joined(separator: "\n"))
@@ -589,8 +623,11 @@ final class AppModel {
             throw AgentError.launchFailed("Not started, because you didn't trust this project's configuration.")
         }
         if let index = workspace.projects.firstIndex(where: { $0.id == project.id }) {
-            workspace.projects[index].acceptedConfigDigests = found
-            workspace.projects[index].acceptedConfigFiles = nil
+            if agent == .gemini { workspace.projects[index].acceptedGeminiConfigDigests = found }
+            else {
+                workspace.projects[index].acceptedConfigDigests = found
+                workspace.projects[index].acceptedConfigFiles = nil
+            }
             scheduleSave()
         }
     }
@@ -599,6 +636,9 @@ final class AppModel {
         Task {
             if !(await confirmClosingEditors(Array(repositoryEditors[project.id]?.values ?? [:].values))) { return }
             guard self.project(id: project.id) != nil else { return }
+            let runningWorkflows = (self.project(id: project.id)?.workflowRuns ?? []).compactMap { workflowTasks[$0.id] }
+            runningWorkflows.forEach { $0.cancel() }
+            for task in runningWorkflows { await task.value }
             for session in sessions(in: project) { deleteSession(session.id) }
             workspace.projects.removeAll { $0.id == project.id }
             workspace.normalizeSpaces()
@@ -615,6 +655,7 @@ final class AppModel {
             if selectedSession == nil { selectSpace(selectedSpace.id) }
             scheduleSave()
             await tools?.shutdown()
+            await configureWorkflowWebhooks()
             folderAccess.releaseUnused(in: workspace.projects)
         }
     }
@@ -708,7 +749,17 @@ final class AppModel {
             if !reported.models.isEmpty { self?.capabilities[agent] = reported }
         }
         controller.beforeTurn = { [weak self] session, input in try await self?.prepareTurn(session, input: input) }
+        #if MARIKA_APP_STORE
+        controller.authorizeSharing = { [weak self] kind in
+            guard let self else { throw CancellationError() }
+            try requireStoreSharing(for: kind)
+        }
+        #endif
         controller.afterTurn = { [weak self] session in await self?.completeTurn(session) }
+        controller.resolveSettings = { [weak self] meta in
+            guard let self else { return meta.settings }
+            return modelSettings(meta.settings, for: meta.agent, workflow: workspace.modelWorkflow(for: meta))
+        }
         controllers[id] = controller
         if controller.meta != meta { sessionChanged(controller) }
         if project(for: meta)?.chatReadDates?[id.uuidString] == nil { markChatRead(id) }
@@ -719,6 +770,9 @@ final class AppModel {
             if let agentFactoryOverride { return try await agentFactoryOverride(meta) }
         #endif
         guard let project = project(for: meta) else { throw AgentError.launchFailed("This project was removed.") }
+        if meta.agent == .gemini, project.runtime != nil {
+            throw AgentError.launchFailed("Gemini currently runs in local projects. Choose another agent for this remote workspace.")
+        }
         guard FileManager.default.fileExists(atPath: project.path) else {
             throw AgentError.launchFailed("\(project.path) no longer exists.")
         }
@@ -742,13 +796,16 @@ final class AppModel {
         var launch = AgentLaunch(
             executable: executable, environment: environment, workingDirectory: workingDirectory,
             conversationID: meta.conversationID, settings: meta.settings, browser: browserConfig)
+        if meta.agent == .gemini, meta.agentTask?.designImportID == nil {
+            launch.preflight = { [weak self] in
+                guard let self else { throw CancellationError() }
+                try await self.confirmGeminiConfig(projectID: project.id, workingDirectory: workingDirectory)
+            }
+        }
         if meta.agentTask?.designImportID != nil {
             launch.settings.mode = .plan
             launch.projectInstructions = DesignImportPrompt.instructions
-            switch meta.agent {
-            case .claude: return ClaudeSession(launch: launch)
-            case .codex: return CodexSession(launch: launch)
-            }
+            return agentSession(meta.agent, launch: launch)
         }
         launch.runtime = project.runtime
         if let tools = project.tools {
@@ -759,7 +816,7 @@ final class AppModel {
             launch.environment = authorized.environment
         }
         launch.projectInstructions += "\n" + (project.knowledge?.instructions ?? "")
-        if browserConfig != nil { launch.projectInstructions += "\n" + DesignTools.instructions }
+        if browserConfig != nil { launch.projectInstructions += "\n" + AgentTaskTools.ticketInstructions + "\n" + DesignTools.instructions }
         // Isolated workers must not edit another repository's live checkout.
         if meta.agentTask?.workspace == nil {
             launch.additionalDirectories = (project.repositoryPaths ?? []).map { URL(fileURLWithPath: $0) }
@@ -767,9 +824,19 @@ final class AppModel {
         if !launch.additionalDirectories.isEmpty {
             launch.projectInstructions += "\nThis workspace also contains these repositories. Inspect them when the task crosses repository boundaries:\n" + launch.additionalDirectories.map(\.path).joined(separator: "\n")
         }
-        switch meta.agent {
+        return agentSession(meta.agent, launch: launch)
+    }
+
+    private func confirmGeminiConfig(projectID: UUID, workingDirectory: URL) throws {
+        guard let project = project(id: projectID) else { throw AgentError.launchFailed("This project was removed.") }
+        try confirmProjectConfig(for: project, workingDirectory: workingDirectory, agent: .gemini)
+    }
+
+    private func agentSession(_ kind: AgentKind, launch: AgentLaunch) -> any AgentSession {
+        switch kind {
         case .claude: return ClaudeSession(launch: launch)
         case .codex: return CodexSession(launch: launch)
+        case .gemini: return GeminiSession(launch: launch)
         }
     }
 
@@ -920,9 +987,9 @@ final class AppModel {
 }
 
 extension AppModel {
-    @discardableResult func editSpaceContent<Result>(_ edit: (inout Workspace) -> Result) -> Result {
+    @discardableResult func editSpaceContent<Result>(_ edit: (inout Workspace) throws -> Result) rethrows -> Result {
         var updated = workspace
-        let result = edit(&updated)
+        let result = try edit(&updated)
         workspace = updated
         scheduleSave()
         return result

@@ -33,6 +33,11 @@ need to be assessed against their recorded evidence.
 
 ## Version information and updates
 
+**Marika → About Marika** identifies the running copy using its version, build channel,
+build date, source revision, and location. Use **Reveal in Finder** to find that copy or
+**Copy Build Info** when reporting a problem. Packaged builds include a source revision when
+built from a Git checkout, and identify builds made with local modifications.
+
 **Marika → Check for Updates…**, **Release Notes…**, and **Settings → Updates** show the installed
 version and build, release notes, and the latest published GitHub release. Checks run when you ask.
 No published release is reported separately from being up to date, and network failures remain

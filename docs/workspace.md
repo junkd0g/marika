@@ -4,17 +4,30 @@
 
 Use spaces to group projects, keep conversations with their work, and launch Claude or Codex tasks from the same workspace.
 
+## Model defaults
+
+Open **Settings → Models**, choose a provider, and select its **Default Model**. Choose a model for
+individual workflows such as Chat, ticket work, QA case drafting, Design import, and scheduled jobs,
+or leave them on **Use Default Model**. A model selected for a particular chat or run takes
+precedence. If you leave the provider’s default unset, Marika uses the model configured in its CLI.
+Changes apply to the next turn in chats that use the default.
+
 ## Spaces and project navigation
 
 Organize projects into **spaces** in the left sidebar. Click anywhere on a named row in the
 **Spaces** list to switch; **+** creates one. The active space has a tinted row and checkmark.
 Each space remembers its last project, chat, and editor state. New
-projects belong to the current space. Right-click a project and choose **Move to Space**.
+projects belong to the current space. The folder picker names the destination and shows other
+spaces that already have the selected folder. Each space keeps its own conversation for it.
+Right-click a project and choose **Move to Space**.
 Use a space's menu to edit its name, icon and color, change its position,
 or delete it. Deleting a space moves its projects, notes and tickets to the space named in the confirmation;
 files, conversations and ticket IDs are kept. Existing projects start in **Personal**. **⌃⌥← / ⌃⌥→** switch
 spaces, and **Navigate → Switch Space** and the command palette list them by name. Running
 agents keep working when you switch, with activity dots beside their spaces.
+
+Drag a shortcut by its handle to reorder it in the current space. Its context menu also offers
+**Move Up** and **Move Down**. Each space keeps its own order.
 
 ## Notes and tickets in each space
 
@@ -47,6 +60,15 @@ in the editor. Archive/restore tickets without deleting their history. Ticket ke
 a space is renamed or its content is moved. Moving a project to another space clears old ticket
 links to that project; the tickets stay in their own space.
 
+Ask Claude or Codex in a local project's chat to file a ticket, for example, **“Create a high-priority
+bug for getting signed out after refresh.”** The agent saves it in the project's space and returns
+its key. Open it from the link beneath your message. You can also start from **Tickets → Create with AI**
+and describe the request for a local project in that space.
+
+In a ticket’s **Details**, use **Add Media** to import images, videos, or audio, or to paste an image
+from the clipboard. You can also drop files into the **Media** section. Click an attachment to preview
+it inside Marika. Saved copies stay with the ticket when the original file moves.
+
 In a ticket's Properties, choose a project and **Link notes** from the same space. **Start work**
 opens the agent launch form with the ticket and selected notes included automatically; add optional
 instructions, choose a provider and permissions, then start. The ticket moves to In Progress and
@@ -61,11 +83,17 @@ title, description, project or linked notes require a new run with the updated c
 accepted agent reopens the ticket, including when an older run is resumed. Previous runs and their
 saved results stay attached across restarts and after an agent chat is removed.
 
+After accepting the latest run, commit its reviewed changes on a branch. **Prepare PR** in Work
+opens an editable draft with a ticket link, committed file list, and recorded checks. Review and
+push the branch through **Changes** before choosing **Create draft PR**. GitHub, GitLab, and
+Bitbucket publish the draft from Marika. Use **Copy draft** for Gitea. After publication, Work
+keeps the PR link. The `marika://ticket/…` reference opens the local ticket on Macs that have it.
+
 Notes and tickets are stored locally in Marika's workspace and included in its saved-data backup.
 
 ## Design from chat
 
-**Design** sits below **Tickets** in the left sidebar and opens the current project's editable
+**Design** is in the left sidebar and opens the current project's editable
 canvas. You can also open it with **⌘G** or the project tab menu. Shapes, labels and connections
 save with the project.
 
@@ -368,6 +396,22 @@ Agents can also delegate from chat through `agent_spawn`, `agent_list`, `agent_s
 `agent_send`, and `agent_stop`. Child agents inherit the parent's permission mode and can only be
 managed by their parent or an ancestor chat. Delegation is limited to three levels. The MCP
 connection is specific to each chat and is refreshed when that chat's agent process restarts.
+
+## Usage analytics
+
+Open **Usage** in the sidebar or choose **Usage Analytics** in the command palette. The dashboard
+reads saved Marika conversations on this Mac and updates when new agent results arrive. Choose
+7 days, 30 days, 90 days or all time, then filter by this space, all spaces, a project or an agent.
+Daily charts show tokens, estimated cost or agent turns; the model breakdown separates input,
+output and cached input. Dates use your local time zone.
+
+Costs are estimates reported by the provider, not subscription charges. Coverage labels show
+how many turns supplied token or cost data; missing values are unavailable rather than free.
+Claude's cumulative model totals are differenced between results, including reported subagent
+models. Codex records token updates from the main thread; it does not supply cost estimates here.
+Older saved results remain visible with whatever usage they contain, and models that were not
+recorded are labeled **Unrecorded model**. Deleting a conversation also removes its usage history.
+This dashboard does not import other CLI histories or combine accounts and machines.
 
 ## Scheduled jobs and project setup
 

@@ -45,7 +45,10 @@ extension AppModel {
         case .design: _ = design(for: project)
         case .containers: _ = containers(for: project)
         case .qa: _ = qa(for: project)
-        case .conversation, .changes, .agents, .stats, .pipelines, .api, .research: break
+        case .devices: _ = devices(for: project)
+        case .iphone: _ = iPhoneApp(for: project)
+        case .hosting: _ = hosting(for: project)
+        case .conversation, .changes, .agents, .stats, .pipelines, .api, .research, .workflows: break
         }
     }
 

@@ -9,6 +9,7 @@ extension AppModel {
         switchPanel(.research)
     }
     func launchComparison(_ question: String, synthesizer: AgentKind = .codex, project: Project) async throws -> UUID {
+        guard AgentKind.availableProviders.contains(.claude) else { throw AgentError.launchFailed("Model comparisons require both Claude and Codex.") }
         let active = controllers.values.count { $0.meta.projectID == project.id && $0.meta.agentTask != nil && $0.isBusy }
         guard active + launchingProjects.values.count(where: { $0 == project.id }) <= 2 else { throw AgentError.launchFailed("Comparison needs two free agent slots. Wait for running work or stop it first.") }
         let run = try ModelComparison(question: question, synthesizer: synthesizer)
@@ -16,12 +17,12 @@ extension AppModel {
         guard (self.project(id: project.id)?.comparisons?.count ?? 0) < 40 else { throw AgentError.launchFailed("This project has 40 comparisons. Remove an old comparison before starting another.") }
         updateProject(project.id) { $0.comparisons = ($0.comparisons ?? []) + [run] }
         guard await save() else { throw AgentError.launchFailed("Couldn't save the comparison. No agents started.") }
-        for agent in AgentKind.availableProviders { await startComparisonAnswer(run.id, agent: agent, project: project) }
+        for agent in ModelComparison.answerProviders { await startComparisonAnswer(run.id, agent: agent, project: project) }
         return run.id
     }
     func startComparisonAnswer(_ id: UUID, agent: AgentKind, project: Project) async {
-        guard let run = self.project(id: project.id)?.comparisons?.first(where: { $0.id == id }), run.synthesisID == nil else { return }
-        let sessionID = run.sessionID(for: agent)
+        guard let run = self.project(id: project.id)?.comparisons?.first(where: { $0.id == id }),
+              run.synthesisID == nil, let sessionID = run.sessionID(for: agent) else { return }
         do {
             if workspace.sessions.contains(where: { $0.id == sessionID }) {
                 await open(sessionID)
@@ -30,7 +31,7 @@ extension AppModel {
                 controller.send(UserInput(text: run.analysisPrompt))
             } else {
                 _ = try await launchAgent(in: project, agent: agent, settings: AgentSettings(mode: .plan), prompt: run.analysisPrompt,
-                    isolated: false, name: String(("Compare · " + agent.shortName + ": " + run.question).prefix(80)), sessionID: sessionID)
+                    isolated: false, name: String(("Compare · " + agent.shortName + ": " + run.question).prefix(80)), sessionID: sessionID, modelWorkflow: .comparison)
             }
             updateComparison(id, projectID: project.id) { $0.errors?[agent.rawValue] = nil }
         } catch { updateComparison(id, projectID: project.id) { if $0.errors == nil { $0.errors = [:] }; $0.errors?[agent.rawValue] = error.localizedDescription } }
@@ -51,7 +52,7 @@ extension AppModel {
             controller.send(UserInput(text: prompt))
         } else {
             _ = try await launchAgent(in: project, agent: agent, settings: AgentSettings(mode: .plan), prompt: prompt,
-                isolated: false, name: String(("Synthesis: " + run.question).prefix(80)), sessionID: sessionID)
+                isolated: false, name: String(("Synthesis: " + run.question).prefix(80)), sessionID: sessionID, modelWorkflow: .comparison)
         }
         updateComparison(id, projectID: project.id) { $0.errors?["synthesis"] = nil }
     }

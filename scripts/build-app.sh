@@ -6,6 +6,10 @@ cd "${0:a:h}/.."
 
 CONFIG=${1:-release}
 CHANNEL=${MARIKA_CHANNEL:-development}
+if [[ "$CHANNEL" == app-store && "$CONFIG" != release ]]; then
+  echo "App Store submissions require a release build. Use store-prototype for debugging." >&2
+  exit 1
+fi
 STORE=0
 SWIFT_ARGS=(--manifest-cache none)
 case "$CHANNEL" in
@@ -18,7 +22,7 @@ case "$CHANNEL" in
     SWIFT_ARGS+=(--scratch-path .build/store)
     if [[ "$CHANNEL" == app-store ]]; then
       [[ "${MARIKA_SIGNING_IDENTITY:-}" == "Apple Distribution:"* || "${MARIKA_SIGNING_IDENTITY:-}" == "3rd Party Mac Developer Application:"* ]] || { echo "Set a Mac App Store distribution signing identity." >&2; exit 1; }
-      [[ -n "${MARIKA_INSTALLER_IDENTITY:-}" ]] || { echo "Set MARIKA_INSTALLER_IDENTITY to a Mac Installer Distribution identity." >&2; exit 1; }
+      [[ "${MARIKA_INSTALLER_IDENTITY:-}" == "Mac Installer Distribution:"* || "${MARIKA_INSTALLER_IDENTITY:-}" == "3rd Party Mac Developer Installer:"* ]] || { echo "Set MARIKA_INSTALLER_IDENTITY to a Mac Installer Distribution identity." >&2; exit 1; }
     fi;;
   *) echo "Unknown MARIKA_CHANNEL: $CHANNEL" >&2; exit 1;;
 esac
@@ -56,15 +60,35 @@ cp Resources/SparkleNotices.txt "$APP/Contents/Resources/SparkleNotices.txt"
 mkdir -p "$APP/Contents/Frameworks"
 ditto .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework "$FRAMEWORK"
 else
+  cp Resources/PrivacyInfo.xcprivacy "$APP/Contents/Resources/PrivacyInfo.xcprivacy"
   python3 scripts/bundle-codex.py "$APP"
 fi
 
 # Configure release metadata without putting signing secrets into the bundle.
-python3 - "$APP" <<'PY'
-import base64, os, pathlib, plistlib, re, subprocess, sys, urllib.parse
+python3 - "$APP" "$CHANNEL" <<'PY'
+import base64, datetime, os, pathlib, plistlib, re, subprocess, sys, urllib.parse
 app = pathlib.Path(sys.argv[1])
 info_path = app / 'Contents/Info.plist'
 info = plistlib.loads(info_path.read_bytes())
+info.update(MarikaBuildChannel=sys.argv[2],
+            MarikaBuildDate=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
+try:
+    revision = subprocess.check_output(['/usr/bin/git', 'rev-parse', 'HEAD'], text=True, stderr=subprocess.DEVNULL).strip()
+    status = subprocess.check_output(['/usr/bin/git', 'status', '--porcelain', '--untracked-files=normal'], text=True, stderr=subprocess.DEVNULL)
+    info.update(MarikaSourceRevision=revision, MarikaSourceModified=bool(status))
+except subprocess.CalledProcessError:
+    pass  # Source archives can be built without a Git checkout.
+developer = pathlib.Path(os.environ['DEVELOPER_DIR'])
+xcode = plistlib.loads((developer.parent / 'version.plist').read_bytes())
+platform_path = pathlib.Path(subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-platform-path'], text=True).strip())
+platform = plistlib.loads((platform_path / 'version.plist').read_bytes())
+sdk_version = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-version'], text=True).strip()
+xcode_parts = [int(part) for part in xcode['CFBundleShortVersionString'].split('.')] + [0, 0]
+info.update(CFBundleSupportedPlatforms=['MacOSX'], DTPlatformName='macosx',
+    DTPlatformVersion=platform['CFBundleShortVersionString'], DTPlatformBuild=platform['ProductBuildVersion'],
+    DTSDKName='macosx' + sdk_version,
+    DTSDKBuild=subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-build-version'], text=True).strip(),
+    DTXcode=f'{xcode_parts[0]:02}{xcode_parts[1]}{xcode_parts[2]}', DTXcodeBuild=xcode['ProductBuildVersion'])
 for variable, key in [('MARIKA_VERSION', 'CFBundleShortVersionString'), ('MARIKA_BUILD_NUMBER', 'CFBundleVersion')]:
     value = os.environ.get(variable)
     if value:
@@ -99,9 +123,11 @@ for match in re.finditer(r'cmd LC_RPATH\s+cmdsize \d+\s+path (.+?) \(offset', co
     if path.startswith('/') and '/.build/' in path:
         subprocess.run(['/usr/bin/install_name_tool', '-delete_rpath', path, binary], check=True)
 PY
-if [[ -d .tools/bin ]]; then
-  mkdir -p "$APP/Contents/Resources/Tools"
-  cp .tools/bin/* "$APP/Contents/Resources/Tools/"
+EDITOR_TOOLS=(.tools/bin/*(.N))
+if (( STORE )); then EDITOR_TOOLS=(.tools/bin/{gopls,dlv}(.N)); fi
+if (( ${#EDITOR_TOOLS} )); then
+  mkdir -p "$APP/Contents/Helpers"
+  for TOOL in "${EDITOR_TOOLS[@]}"; do cp "$TOOL" "$APP/Contents/Helpers/"; done
 fi
 
 # A stable signature keeps the Keychain from asking again after every rebuild.
@@ -113,7 +139,7 @@ if (( STORE )); then
   HELPER_SIGN+=(--entitlements Resources/SandboxHelper.entitlements)
   if [[ -n "${MARIKA_PROVISIONING_PROFILE:-}" ]]; then cp "$MARIKA_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"; fi
 fi
-for TOOL in "$APP"/Contents/Resources/Tools/*(N) "$APP"/Contents/Helpers/Codex.app/Contents/MacOS/*(N); do codesign "${HELPER_SIGN[@]}" "$TOOL"; done
+for TOOL in "$APP"/Contents/Helpers/*(.N) "$APP"/Contents/Helpers/Codex.app/Contents/MacOS/*(N); do codesign "${HELPER_SIGN[@]}" "$TOOL"; done
 if (( STORE )); then
   codesign "${HELPER_SIGN[@]}" "$APP/Contents/Helpers/Codex.app"
 else
@@ -128,6 +154,11 @@ codesign "${HELPER_SIGN[@]}" "$APP/Contents/MacOS/MarikaBrowserMCP"
 if (( STORE )); then SIGN+=(--entitlements Resources/SandboxApp.entitlements); fi
 codesign "${SIGN[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
+if (( STORE )); then
+  STORE_ID=app.marika.desktop
+  if [[ "$CHANNEL" == store-prototype ]]; then STORE_ID=app.marika.testing.store; fi
+  python3 scripts/check-store-bundle.py "$APP" "$STORE_ID"
+fi
 if [[ "$CHANNEL" == website ]]; then
   NOTARY_DIR=$(mktemp -d)
   trap 'rm -rf "$NOTARY_DIR"; rm -f "$BUILD_LOG"' EXIT
@@ -138,5 +169,6 @@ if [[ "$CHANNEL" == website ]]; then
   spctl --assess --type execute "$APP"
 elif [[ "$CHANNEL" == app-store ]]; then
   productbuild --component "$APP" /Applications --sign "$MARIKA_INSTALLER_IDENTITY" "${APP:r}.pkg"
+  pkgutil --check-signature "${APP:r}.pkg"
 fi
 echo "Built $APP (${IDENTITY:-ad-hoc signature})"

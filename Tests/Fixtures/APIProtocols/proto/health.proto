@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package grpc.health.v1;
+
+import "status.proto";
+
+service Health {
+  rpc Check(HealthCheckRequest) returns (HealthCheckResponse);
+}
+
+message HealthCheckRequest {
+  string service = 1;
+}

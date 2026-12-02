@@ -12,6 +12,9 @@ macOS workspace. Start with the [screenshot tour](screenshots.md) to see the int
 | [Feature tour in screenshots](screenshots.md) | See spaces, Chat, Agents, Code, Browser, code-health reviews and split layouts. |
 | [Spaces, conversations and agents](workspace.md) | Organize projects, open tabs, arrange splits, name agents and find tasks needing attention. |
 | [Editing, reviewing and debugging](editor.md) | Find files, edit Markdown, use language tools, review Git changes and run tests. |
+| [Devices, workflows and Git hosting](engineering-tools.md) | Test on devices, run resumable automation, and review hosted issues and pull requests. |
+| [Native iPhone apps](iphone-development.md) | Create SwiftUI apps, build and test with Xcode, and run in an iPhone simulator. |
+| [Marika Pocket](pocket.md) | Connect your iPhone to shared projects, conversations and agents on your Mac. |
 | [Browser, reviews, APIs and pipelines](tools.md) | Preview local work, review code health, send API requests and run supported CI jobs. |
 | [Research](tools.md#research) | Investigate documentation, libraries or competitors, inspect sources and create implementation tasks. |
 | [Compare models](tools.md#compare-models) | Get independent Claude/Codex answers and a synthesis of agreements and disagreements. |

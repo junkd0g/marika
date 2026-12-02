@@ -79,6 +79,25 @@
                 else { throw DriverError("review not open") }
                 guard sheet.performKeyEquivalent(with: event) else { throw DriverError("apply action not available") }
             case "checkpoint": await model.save()
+            #if MARIKA_APP_STORE
+            case "storeSharing":
+                model.setStoreSharing(step["allowed"]?.bool == true)
+            case "storeSharingDeniedTest":
+                guard !model.allowsStoreSharing, let project = model.selectedProject else {
+                    throw DriverError("Expected a project with AI sharing off")
+                }
+                let sessions = model.workspace.sessions.count
+                do {
+                    _ = try await model.launchAgent(in: project, agent: .codex, settings: AgentSettings(),
+                        prompt: "Blocked task sentinel", isolated: false)
+                    throw DriverError("A task started before sharing was allowed")
+                } catch AgentError.launchFailed(let message) where message.contains("allow sharing with OpenAI") {}
+                do {
+                    _ = try await model.completeCode(project: project, path: "Sample.swift", text: "Blocked completion sentinel", offset: 0)
+                    throw DriverError("A completion started before sharing was allowed")
+                } catch AgentError.launchFailed(let message) where message.contains("allow sharing with OpenAI") {}
+                guard model.workspace.sessions.count == sessions else { throw DriverError("A blocked task created a session") }
+            #endif
             case "send":
                 try await current(model).send(UserInput(text: step["text"]?.string ?? ""))
             case "draft":

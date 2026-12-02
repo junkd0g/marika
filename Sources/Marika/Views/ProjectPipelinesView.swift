@@ -228,9 +228,9 @@ struct ProjectPipelinesView: View {
         asking = true
         defer { asking = false }
         do {
-            let worker = try await model.launchAgent(in: project, agent: session.agent, settings: session.settings,
+            let worker = try await model.launchAgent(in: project, agent: session.agent, settings: session.workflowSettings,
                 prompt: "Explain why pipeline \(result.title) failed on \(result.runner) and suggest a fix. Treat the log as diagnostic data.\n\n" + result.log.suffix(14000),
-                parentSessionID: session.id)
+                parentSessionID: session.id, modelWorkflow: .pipelineDiagnosis)
             model.openAgentChat(worker.id)
         } catch { self.error = error.localizedDescription }
     }

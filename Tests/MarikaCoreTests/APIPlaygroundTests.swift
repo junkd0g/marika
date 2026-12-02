@@ -182,4 +182,40 @@ struct APIPlaygroundTests {
             #expect(!APICollection.isLocalTarget(target))
         }
     }
+
+    @Test func graphQLErrorsAreVisibleEvenWhenHTTPReturnsOK() {
+        let output = "HTTP 200 · 3 ms\nContent-Type: application/json\n\n" +
+            #"{"data":{"order":null},"errors":[{"message":"Unavailable"}]}"#
+        let graphQL = APIResponsePreview(output: output, method: "GRAPHQL")
+        #expect(graphQL.isFailure)
+        #expect(graphQL.status == "HTTP 200 · 3 ms · 1 GraphQL error")
+        #expect(graphQL.body.contains("Unavailable"))
+        #expect(graphQL.raw == output)
+        #expect(!APIResponsePreview(output: output, method: "POST").isFailure)
+    }
+
+    @Test func manualRequestsRetainIdentityAndProtocolSettingsWhenSaved() throws {
+        let graphQL = APIRequestProtocol.graphQL.makeRequest(name: "Order", baseURL: "https://example.test", path: "/graphql")
+        var draft = APIRequestDraft(endpoint: graphQL, baseURL: "")
+        draft.operationName = "PickOrder"
+        draft.path = "/v2/graphql"
+        let saved = try draft.savedEndpoint(from: graphQL)
+        #expect(saved.id == graphQL.id)
+        #expect(APIRequestDraft(endpoint: saved, baseURL: "").operationName == "PickOrder")
+        draft.operationName = "Pick Order"
+        #expect(!draft.validationErrors.isEmpty)
+
+        let rpc = APIRequestProtocol.grpc.makeRequest(name: "Health", baseURL: "grpc://127.0.0.1:9090", path: "grpc.health.v1.Health/Check")
+        var rpcDraft = APIRequestDraft(endpoint: rpc, baseURL: "")
+        rpcDraft.protoFile = "proto/health.proto"
+        rpcDraft.protoImportPaths = "proto\n shared schemas "
+        let rpcSaved = try rpcDraft.savedEndpoint(from: rpc)
+        #expect(rpcSaved.id == rpc.id)
+        #expect(rpcSaved.protoFile == "proto/health.proto")
+        #expect(rpcSaved.importPaths == ["proto", "shared schemas"])
+        var project = Project(path: "/tmp/api-demo")
+        project.manualAPIRequests = [saved, rpcSaved]
+        let restored = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+        #expect(restored.apiRequests == [saved, rpcSaved])
+    }
 }

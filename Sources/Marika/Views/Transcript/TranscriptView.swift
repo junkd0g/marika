@@ -70,6 +70,9 @@ struct TranscriptView: View {
     var body: some View {
         let rows = TranscriptRow.build(session.items)
         let children = Dictionary(grouping: session.items.filter { $0.parentToolID != nil }) { $0.parentToolID ?? "" }
+        let createdTickets = Dictionary(grouping: model.workspace.spaces.flatMap(\.tickets).filter {
+            $0.agentSource?.sessionID == session.id
+        }) { $0.agentSource?.messageID ?? "" }
         let windowEnd = min(rows.count, historyWindowEnd ?? rows.count)
         let windowStart = max(0, windowEnd - visibleRows)
 
@@ -85,7 +88,7 @@ struct TranscriptView: View {
                     Group {
                         switch row {
                         case .message(let item):
-                            MessageRow(item: item, session: session)
+                            MessageRow(item: item, session: session, createdTickets: createdTickets[item.id] ?? [])
                         case .activity(_, let items):
                             ActivityGroup(
                                 items: items, children: children, projectID: session.meta.projectID,
@@ -218,13 +221,27 @@ private struct MessageRow: View {
     @Environment(AppModel.self) private var model
     let item: TranscriptItem
     let session: SessionController
+    let createdTickets: [SpaceTicket]
     private var agent: AgentKind { session.meta.agent }
 
     var body: some View {
         switch item.content {
         case .user(let text, let images):
-            UserMessage(text: text, images: images)
-                .help("You · " + item.date.formatted(date: .omitted, time: .shortened))
+            VStack(alignment: .trailing, spacing: 6) {
+                UserMessage(text: text, images: images)
+                    .help("You · " + item.date.formatted(date: .omitted, time: .shortened))
+                ForEach(createdTickets) { ticket in
+                    Button {
+                        model.openTicket(ticket.id)
+                    } label: {
+                        Label(ticket.key + " · " + ticket.displayTitle, systemImage: "rectangle.3.group")
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(WorkspaceButtonStyle(compact: true))
+                    .help("Open ticket \(ticket.key)")
+                    .background(SpaceContentMarker(name: "chat-created-ticket-" + ticket.id.uuidString))
+                }
+            }
         case .assistant(let text):
             AssistantMessage(text: text, session: session)
         case .notice(let notice):

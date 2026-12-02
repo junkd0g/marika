@@ -289,6 +289,18 @@ struct ClaudeTranslator {
                     outputTokens: usage?["output_tokens"]?.int,
                     totalCostUSD: frame["total_cost_usd"]?.double,
                     message: failureMessage)))
+        if case .turnFinished(var summary) = events.last {
+            let models = (frame["modelUsage"]?.object ?? [:]).sorted { $0.key < $1.key }.map { model, counts in
+                ModelUsage(model: model,
+                    inputTokens: (counts["inputTokens"]?.int ?? 0) + (counts["cacheReadInputTokens"]?.int ?? 0)
+                        + (counts["cacheCreationInputTokens"]?.int ?? 0),
+                    outputTokens: counts["outputTokens"]?.int,
+                    cachedInputTokens: counts["cacheReadInputTokens"]?.int,
+                    costUSD: counts["costUSD"]?.double)
+            }
+            summary.usage = TurnUsage(agent: .claude, models: models, cumulative: true)
+            events[events.count - 1] = .turnFinished(summary)
+        }
         events.append(.phaseChanged(.idle))
         sawTextThisTurn = false
         openBlocks.removeAll()

@@ -135,11 +135,23 @@
             case "ticketWorkTest":
                 try await DebugTicketWorkChecks.run(step, model: model)
                 log("Ticket work " + (step["phase"]?.string ?? "") + " passed")
+            case "agentTicketTest":
+                try await testAgentTicket(model)
+            case "ticketMediaImport":
+                guard DebugFixtureSettings.value("MARIKA_DATA") != nil,
+                      let id = model.spaceTicketSelections[model.selectedSpace.id], let path = step["path"]?.string else {
+                    throw DriverError("Open the fixture ticket before attaching media")
+                }
+                let media = try await model.store.ticketMedia.copy(from: URL(fileURLWithPath: path))
+                try await model.attachTicketMedia(media, to: id)
+            case "sidebarShortcutDrag":
+                try await testSidebarShortcutDrag(step, model: model)
             case "spaceContentText":
                 guard let main = window(), let name = step["name"]?.string else { throw DriverError("Space text target missing") }
                 let targetWindow = main.attachedSheet ?? main
                 guard let root = targetWindow.contentView, let target = marker(in: root, named: name) else { throw DriverError("Space field not found: " + name) }
-                if name == "space-ticket-description", let editor = textViews(in: root).first(where: { $0.isEditable && !$0.isFieldEditor }) {
+                if ["space-ticket-description", "space-ticket-ai-request"].contains(name),
+                   let editor = textViews(in: root).first(where: { $0.isEditable && !$0.isFieldEditor }) {
                     guard targetWindow.makeFirstResponder(editor) else { throw DriverError("Ticket description did not receive focus") }
                     try await pause(0.1)
                 } else {

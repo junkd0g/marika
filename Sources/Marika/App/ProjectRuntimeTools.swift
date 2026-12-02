@@ -12,9 +12,14 @@ import Observation
     var pipeline: ProjectPipelineRunner?
     var preview: ProjectPreview?
     var qa: QAWorkspace?
+    var devices: DeviceWorkspace?
+    var hosting: GitHostingWorkspace?
+    var iPhoneApps: [String: IPhoneAppWorkspace] = [:]
     var terminal: ProjectTerminal?
 
     func stopBackgroundWork() async {
+        for workspace in iPhoneApps.values { workspace.operation?.cancel() }
+        for workspace in iPhoneApps.values { _ = try? await workspace.operation?.value }
         pipeline?.stop()
         containers?.stop()
         preview?.stop()

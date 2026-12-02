@@ -74,6 +74,7 @@ extension AppModel {
             while !Task.isCancelled {
                 await self?.runTaskQueues()
                 await self?.runSchedules()
+                await self?.runWorkflowSchedules()
                 try? await Task.sleep(for: .seconds(30))
             }
         }
@@ -119,7 +120,7 @@ extension AppModel {
         guard await save() else { throw AgentError.launchFailed("Couldn't save this job's run. Restore saved data before retrying.") }
         guard !Task.isCancelled, self.project(id: projectID)?.tools?.schedules.contains(where: { $0.id == id && (manual || $0.enabled) }) == true else { return }
         let agent = try await launchAgent(in: project, agent: job.agent,
-            settings: AgentSettings(model: job.model, mode: .ask), prompt: job.prompt)
+            settings: AgentSettings(model: job.model, mode: .ask), prompt: job.prompt, modelWorkflow: .scheduledJobs)
         rename(agent.id, to: job.name)
         updateSchedule(id, projectID: projectID) { $0.runs = Array(($0.runs + [agent.id]).suffix(12)) }
         await save()
