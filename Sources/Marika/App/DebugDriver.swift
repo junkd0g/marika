@@ -851,7 +851,19 @@
         }
 
         static func click(_ view: NSView, in window: NSWindow, fractionX: CGFloat = 0.5) throws {
-            let point = view.convert(NSPoint(x: view.bounds.width * fractionX, y: view.bounds.midY), to: nil)
+            if !window.isKeyWindow, window.canBecomeKey { window.makeKeyAndOrderFront(nil) }
+            let bounds = view.bounds
+            let center = NSPoint(x: bounds.minX + bounds.width * fractionX, y: bounds.midY)
+            if !view.visibleRect.contains(center) {
+                view.scrollToVisible(bounds)
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+            let visible = view.visibleRect
+            guard !visible.isEmpty else {
+                throw DriverError("UI element is clipped: " + (view.identifier?.rawValue ?? "unnamed"))
+            }
+            let localPoint = visible.contains(center) ? center : NSPoint(x: visible.midX, y: visible.midY)
+            let point = view.convert(localPoint, to: nil)
             guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                       context: nil, eventNumber: 1, clickCount: 1, pressure: 1),

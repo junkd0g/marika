@@ -126,10 +126,17 @@
                 throw DriverError("Unexpected visibility for " + name)
             case "clickMarker":
                 let name = step["name"]?.string ?? ""
-                guard let target = NSApp.windows.filter(\.isVisible).compactMap({ window in window.contentView.flatMap { marker(in: $0, named: name) }.map { (window, $0) } }).first else { throw DriverError("Missing UI element: " + name) }
-                if step["scroll"]?.bool == true { target.1.scrollToVisible(target.1.bounds); try await pause(0.15) }
-                try click(target.1, in: target.0, fractionX: CGFloat(step["fraction"]?.double ?? 0.5))
-                try await pause(0.3)
+                for _ in 0..<40 {
+                    for window in NSApp.windows where window.isVisible {
+                        guard let root = window.contentView, let target = marker(in: root, named: name) else { continue }
+                        if step["scroll"]?.bool == true { target.scrollToVisible(target.bounds); try await pause(0.15) }
+                        try click(target, in: window, fractionX: CGFloat(step["fraction"]?.double ?? 0.5))
+                        try await pause(0.3)
+                        return true
+                    }
+                    try await pause(0.05)
+                }
+                throw DriverError("Missing UI element: " + name)
             case "captureMarker":
                 let name = step["name"]?.string ?? ""
                 guard let target = NSApp.windows.first(where: { $0.contentView.flatMap { marker(in: $0, named: name) } != nil }) else { throw DriverError("Capture target not found") }

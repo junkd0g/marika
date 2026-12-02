@@ -85,7 +85,10 @@ enum DebugDesignComponents {
         capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         capture.arguments = ["-x", "-o", "-l\(window.windowNumber)", path]
         try capture.run(); capture.waitUntilExit()
-        guard capture.terminationStatus == 0, let bitmap = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: path))) else {
+        if capture.terminationStatus != 0 {
+            try DebugDriver.snapshot(to: path, title: nil)
+        }
+        guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: path))) else {
             throw DesignToolError("Component screenshot failed")
         }
         let sx = Double(bitmap.pixelsWide) / window.frame.width, sy = Double(bitmap.pixelsHigh) / window.frame.height
