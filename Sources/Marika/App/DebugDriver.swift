@@ -11,6 +11,7 @@
     enum DebugDriver {
         static let openSettingsRequest = Notification.Name("MarikaDebugOpenSettings")
         static var agentReferences: [String: UUID] = [:]
+        private static var clickEventNumber = 0
 
         static func startIfRequested(delegate: AppDelegate) {
             guard let path = DebugFixtureSettings.value("MARIKA_DRIVER") else { return }
@@ -872,12 +873,15 @@
                 let hit = root.hitTest(root.superview?.convert(point, from: nil) ?? point)
                 log("click \(view.identifier?.rawValue ?? "?") at \(point), hit=\(hit.map { String(describing: type(of: $0)) } ?? "none"), active=\(NSApp.isActive), key=\(window.isKeyWindow)")
             }
+            // The mouse-down and mouse-up for a single click share an event number.
+            clickEventNumber += 1
+            let timestamp = ProcessInfo.processInfo.systemUptime
             guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
-                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                      context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
+                      timestamp: timestamp, windowNumber: window.windowNumber,
+                      context: nil, eventNumber: clickEventNumber, clickCount: 1, pressure: 1),
                   let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [],
-                      timestamp: ProcessInfo.processInfo.systemUptime + 0.02, windowNumber: window.windowNumber,
-                      context: nil, eventNumber: 2, clickCount: 1, pressure: 0)
+                      timestamp: timestamp + 0.02, windowNumber: window.windowNumber,
+                      context: nil, eventNumber: clickEventNumber, clickCount: 1, pressure: 0)
             else { throw DriverError("could not create click") }
             // Keep both halves in AppKit's event loop so SwiftUI and AppKit trackers
             // see the same current event and window state.
