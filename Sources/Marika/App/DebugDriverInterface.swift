@@ -145,6 +145,9 @@
                     try await pause(0.05)
                 }
                 throw DriverError("Missing UI element: " + name)
+            case "activateButton":
+                guard let name = step["name"]?.string else { throw DriverError("activateButton needs a name") }
+                try await activateButton(named: name)
             case "captureMarker":
                 let name = step["name"]?.string ?? ""
                 guard let target = NSApp.windows.first(where: { $0.contentView.flatMap { marker(in: $0, named: name) } != nil }) else { throw DriverError("Capture target not found") }

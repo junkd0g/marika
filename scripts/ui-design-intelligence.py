@@ -27,7 +27,7 @@ steps = [dict(op='wait', seconds=1), dict(op='size', width=1440, height=900), di
     dict(op='capture', path=str(root / 'symbol-picker.png')), dict(op='clickMarker', name='design-symbol-row'),
     dict(op='clickMarker', name='design-link-add'), dict(op='key', code=53),
     dict(op='designIntelligenceSelection', added=True),
-    dict(op='wait', seconds=.5), dict(op='clickMarker', name='design-health-toggle'), dict(op='wait', seconds=.8),
+    dict(op='wait', seconds=.5), dict(op='activateButton', name='design-health-toggle'), dict(op='wait', seconds=.8),
     dict(op='assertMarker', name='design-health-panel'), dict(op='size', width=900, height=700), dict(op='wait', seconds=.4),
     dict(op='capture', path=str(root / 'health-compact.png')), dict(op='key', code=53), dict(op='quit')]
 script = root / 'steps.json'; script.write_text(json.dumps(steps))

@@ -133,16 +133,18 @@ struct TicketWorkView: View {
                 else { Text("Draft PR #\(request.number) created").font(.caption).foregroundStyle(.secondary) }
             } else if !ticket.archived, work.sessionID == ticket.work?.last?.sessionID,
                       let project = model.project(id: work.projectID), project.runtime == nil {
-                Button(preparingPR ? "Preparing…" : "Prepare PR…", systemImage: "arrow.triangle.branch") {
+                FixtureButton(name: "ticket-prepare-pr", action: {
                     preparingPR = true
                     Task {
                         defer { preparingPR = false }
                         do { prDraft = try await model.prepareTicketPR(ticketID); error = nil }
                         catch { self.error = error.localizedDescription }
                     }
-                }.buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true))
+                }) {
+                    Label(preparingPR ? "Preparing…" : "Prepare PR…", systemImage: "arrow.triangle.branch")
+                }
+                    .buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true))
                     .disabled(preparingPR)
-                    .background(SpaceContentMarker(name: "ticket-prepare-pr"))
             }
         } else if work.sessionID == ticket.work?.last?.sessionID, work.result != nil {
             Divider()

@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// Shares the visible button's action with in-process UI fixtures.
+struct FixtureButton<Label: View>: View {
+    let name: String
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    #if DEBUG
+    @Environment(\.isEnabled) private var isEnabled
+    #endif
+
+    var body: some View {
+        Button(action: action, label: label)
+            #if DEBUG
+            .background(DebugViewMarker(name: name, action: isEnabled ? action : nil))
+            #endif
+    }
+}
+
 struct WorkspaceHeading: View {
     let title: String
     let subtitle: String

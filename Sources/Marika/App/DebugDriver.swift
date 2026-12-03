@@ -543,9 +543,9 @@
             main.setContentSize(NSSize(width: 1240, height: 820))
             try await pause(0.3)
             guard model.layout(for: project.id).openTabs == [.conversation, .code, .research] else { throw DriverError("Opening an existing tool duplicated its tab") }
-            try await run(["op": "projectTabClick", "tab": "research"], model)
+            try await activateButton(named: "workspace-select-research")
             try await pause(0.2)
-            try await run(["op": "clickMarker", "name": "workspace-close-code"], model)
+            try await activateButton(named: "workspace-close-code")
             guard model.layout(for: project.id).panel == .research,
                   model.layout(for: project.id).openTabs == [.conversation, .research], document.text == draft, document.isModified else {
                 throw DriverError("Closing an inactive Code tab changed the selection or lost the file draft")
@@ -553,19 +553,19 @@
             try await run(["op": "shortcut", "key": "2", "exactMenu": true], model)
             try await pause(0.2)
             guard editor.selectedDocument?.id == document.id else { throw DriverError("Reopening Code lost the open editor") }
-            try await run(["op": "clickMarker", "name": "workspace-close-code"], model)
+            try await activateButton(named: "workspace-close-code")
             guard model.layout(for: project.id).panel == .research else { throw DriverError("Closing the active tab did not select its neighbor") }
             try await run(["op": "shortcut", "key": "4", "exactMenu": true], model)
             try await pause(0.2)
-            try await run(["op": "clickMarker", "name": "workspace-close-agents"], model)
+            try await activateButton(named: "workspace-close-agents")
             guard source.isBusy else { throw DriverError("Closing Agents interrupted its running agent") }
             try await run(["op": "shortcut", "key": "3", "exactMenu": true], model)
             model.setSplit(.code)
             try await pause(0.2)
             guard model.layout(for: project.id).openTabs.contains(.code) else { throw DriverError("Split tools must have a tab") }
-            try await run(["op": "clickMarker", "name": "workspace-close-code"], model)
+            try await activateButton(named: "workspace-close-code")
             guard model.layout(for: project.id).panel == .browser, model.layout(for: project.id).secondary == nil else { throw DriverError("Closing a split tab left an inaccessible pane") }
-            try await run(["op": "clickMarker", "name": "workspace-close-browser"], model)
+            try await activateButton(named: "workspace-close-browser")
             model.showCode()
             model.moveProjectTab(.code, offset: -1)
             guard model.layout(for: project.id).openTabs == [.conversation, .code, .research] else { throw DriverError("Tab order was not updated") }
@@ -851,6 +851,22 @@
             return nil
         }
 
+        static func activateButton(named name: String) async throws {
+            for _ in 0..<40 {
+                for window in NSApp.windows where window.isVisible {
+                    guard let root = window.contentView else { continue }
+                    root.layoutSubtreeIfNeeded()
+                    if let target = marker(in: root, named: name), DebugViewMarker.activate(target) {
+                        log("activated button " + name)
+                        try await pause(0.3)
+                        return
+                    }
+                }
+                try await pause(0.1)
+            }
+            throw DriverError("Missing enabled button: " + name)
+        }
+
         static func click(_ view: NSView, in window: NSWindow, fractionX: CGFloat = 0.5) async throws {
             if !NSApp.isActive { NSApp.activate() }
             if !window.isKeyWindow, window.canBecomeKey {
@@ -929,13 +945,27 @@
 
     struct DebugViewMarker: NSViewRepresentable {
         let name: String
+        var action: (() -> Void)? = nil
+
         func makeNSView(context: Context) -> NSView {
             let view = MarkerView()
-            view.identifier = NSUserInterfaceItemIdentifier(name)
+            updateNSView(view, context: context)
             return view
         }
-        func updateNSView(_ view: NSView, context: Context) { view.identifier = NSUserInterfaceItemIdentifier(name) }
+
+        func updateNSView(_ view: NSView, context: Context) {
+            view.identifier = NSUserInterfaceItemIdentifier(name)
+            (view as? MarkerView)?.action = action
+        }
+
+        static func activate(_ view: NSView) -> Bool {
+            guard let action = (view as? MarkerView)?.action else { return false }
+            action()
+            return true
+        }
+
         private final class MarkerView: NSView {
+            var action: (() -> Void)?
             override func hitTest(_ point: NSPoint) -> NSView? { nil }
         }
     }

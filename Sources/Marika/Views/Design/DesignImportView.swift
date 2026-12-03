@@ -93,13 +93,10 @@ struct DesignImportView: View {
             HStack {
                 if model.run?.status == .applied { Label("Previous import added", systemImage: "checkmark.circle").foregroundStyle(.secondary).font(.caption) }
                 Spacer()
-                Button("Generate design draft") { Task { await model.generate() } }
+                FixtureButton(name: "design-import-generate", action: { Task { await model.generate() } }) {
+                    Text("Generate design draft")
+                }
                     .buttonStyle(WorkspaceButtonStyle(kind: .primary)).disabled(!canGenerate)
-                    #if DEBUG
-                    .background {
-                        if canGenerate { DebugViewMarker(name: "design-import-generate") }
-                    }
-                    #endif
             }
         }
     }
@@ -113,10 +110,7 @@ struct DesignImportView: View {
             Text("You can close this window while the analysis continues. Open Import again to review the draft.").font(.caption).foregroundStyle(.secondary)
             Spacer()
             HStack {
-                Button("Stop analysis") { model.stop() }
-                    #if DEBUG
-                    .background(DebugViewMarker(name: "design-import-stop"))
-                    #endif
+                FixtureButton(name: "design-import-stop", action: model.stop) { Text("Stop analysis") }
                 Spacer()
                 Button("Open conversation") { model.openConversation(); dismiss() }.disabled(model.controller == nil)
             }
@@ -155,11 +149,10 @@ struct DesignImportView: View {
                 Button("Discard draft") { model.startOver() }.disabled(model.working)
                 Button("Open conversation") { model.openConversation(); dismiss() }
                 Spacer()
-                Button(model.run?.updatingBatchID == nil ? "Add to canvas" : "Apply reviewed update") { Task { if await model.apply() { dismiss() } } }
+                FixtureButton(name: "design-import-apply", action: { Task { if await model.apply() { dismiss() } } }) {
+                    Text(model.run?.updatingBatchID == nil ? "Add to canvas" : "Apply reviewed update")
+                }
                     .buttonStyle(WorkspaceButtonStyle(kind: .primary)).disabled(model.working)
-                    #if DEBUG
-                    .background(DebugViewMarker(name: "design-import-apply"))
-                    #endif
             }
         }
         #if DEBUG

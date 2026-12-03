@@ -123,7 +123,7 @@ struct SpaceTicketsView: View {
             .background(SpaceContentMarker(name: "space-ticket-column-" + status.rawValue))
     }
     private func card(_ ticket: SpaceTicket) -> some View {
-        Button { editingID = ticket.id } label: {
+        FixtureButton(name: "space-ticket-" + ticket.id.uuidString, action: { editingID = ticket.id }) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label(ticket.key, systemImage: ticket.kind.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
@@ -150,7 +150,6 @@ struct SpaceTicketsView: View {
             }
             .accessibilityLabel(ticket.key + ": " + ticket.displayTitle + ", " + ticket.status.rawValue + (ticket.media?.isEmpty == false ? ", media attached" : ""))
             .contextMenu { ticketActions(ticket) }
-            .background(SpaceContentMarker(name: "space-ticket-" + ticket.id.uuidString))
     }
     private var ticketList: some View {
         ScrollView {

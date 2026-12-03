@@ -175,7 +175,7 @@ struct WorkspaceHeader: View {
         let heading = tab.hasShortcut ? "\(title) (\(tab.shortcutLabel))" : title
         let help = "\(heading). Middle-click to open; drag to a workspace edge to split."
         let traits: AccessibilityTraits = selected ? .isSelected : []
-        return Button { select(tab) } label: {
+        return FixtureButton(name: "workspace-select-" + tab.rawValue.lowercased(), action: { select(tab) }) {
             tabLabel(tab, selected: selected)
         }
         .buttonStyle(.plain)
@@ -188,18 +188,13 @@ struct WorkspaceHeader: View {
 
     private func tabCloseButton(_ tab: AppModel.ProjectTab, highlighted: Bool) -> some View {
         let title = "Close \(tab.title) tab"
-        let button = Button { model.closeProjectTab(tab) } label: {
+        return FixtureButton(name: "workspace-close-" + tab.rawValue.lowercased(), action: { model.closeProjectTab(tab) }) {
             Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
                 .frame(width: 20, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(.secondary)
         .opacity(highlighted ? 1 : 0.5)
         .help(title).accessibilityLabel(title)
-        #if DEBUG
-            return button.background(DebugViewMarker(name: "workspace-close-" + tab.rawValue.lowercased()))
-        #else
-            return button
-        #endif
     }
 
     @ViewBuilder private func tabContextMenu(_ tab: AppModel.ProjectTab) -> some View {

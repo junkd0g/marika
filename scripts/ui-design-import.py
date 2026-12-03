@@ -48,7 +48,7 @@ def shot(name): return step('capture', path=str(root / (name + '.png')))
 def start(output=response, delay=1):
     return [step('wait', seconds=1), step('size', width=1500, height=950), step('appearance', dark=False),
             step('designImportPrepare', response=output, delay=delay), step('wait', seconds=.4),
-            step('clickMarker', name='design-import-toggle'), step('wait', seconds=.5)]
+            step('activateButton', name='design-import-toggle'), step('wait', seconds=.5)]
 def run(name, steps):
     script, log = root / (name + '.json'), root / (name + '.log')
     script.write_text(json.dumps(steps))
@@ -60,16 +60,16 @@ def run(name, steps):
     assert result.returncode == 0 and '[driver] FAILED' not in text, f'{log}\n{text[-4000:]}'
 
 run('generate', start() + [shot('source-picker'), step('size', width=900, height=700), step('appearance', dark=True), step('wait', seconds=.3), shot('compact-dark'),
-    step('size', width=1500, height=950), step('appearance', dark=False), step('clickMarker', name='design-import-generate'), step('wait', seconds=.3), shot('analysis'),
+    step('size', width=1500, height=950), step('appearance', dark=False), step('activateButton', name='design-import-generate'), step('wait', seconds=.3), shot('analysis'),
     step('designImportWait', status='ready'), step('designImportCheck', phase='preview'), shot('review'), step('quit')])
 (project / 'App.tsx').write_text(source['App.tsx'] + '// changed while reviewing\n')
-run('stale', start() + [step('clickMarker', name='design-import-apply'), step('wait', seconds=.3),
+run('stale', start() + [step('activateButton', name='design-import-apply'), step('wait', seconds=.3),
     step('assertMarker', name='design-import-error'), step('designImportCheck', phase='preview'), shot('stale-source'), step('quit')])
 (project / 'App.tsx').write_text(source['App.tsx'])
-run('apply', start() + [step('designImportCheck', phase='preview'), step('clickMarker', name='design-import-apply'), step('wait', seconds=.4),
-    step('designImportCheck', phase='applied'), shot('imported-canvas'), step('designImportSelective'), step('clickMarker', name='design-import-toggle'), step('wait', seconds=.4), shot('selective-review'), step('designImportApplySelective'), step('quit')])
-run('invalid', start('Not a design draft') + [step('clickMarker', name='design-import-generate'), step('designImportWait', status='failed'),
+run('apply', start() + [step('designImportCheck', phase='preview'), step('activateButton', name='design-import-apply'), step('wait', seconds=.4),
+    step('designImportCheck', phase='applied'), shot('imported-canvas'), step('designImportSelective'), step('activateButton', name='design-import-toggle'), step('wait', seconds=.4), shot('selective-review'), step('designImportApplySelective'), step('quit')])
+run('invalid', start('Not a design draft') + [step('activateButton', name='design-import-generate'), step('designImportWait', status='failed'),
     step('designImportCheck', phase='failed'), shot('invalid-output'), step('quit')])
-run('cancel', start(delay=3) + [step('clickMarker', name='design-import-generate'), step('wait', seconds=.3), step('clickMarker', name='design-import-stop'),
+run('cancel', start(delay=3) + [step('activateButton', name='design-import-generate'), step('wait', seconds=.3), step('activateButton', name='design-import-stop'),
     step('wait', seconds=3.3), step('designImportCheck', phase='cancelled'), step('quit')])
 print('Design import source selection, review, restart, stale-source rejection, undo, errors and cancellation passed. Screenshots and logs:', root)

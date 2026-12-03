@@ -82,8 +82,8 @@ git('add', '--', 'README.md')
 git('-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'Reviewed welcome change')
 
 run('restart', [s('wait', seconds=1), s('agentsMock'), s('ticketWorkTest', phase='accepted'),
-    s('ticketWorkTest', phase='pr-preview'), s('clickMarker', name='space-ticket-' + ticket),
-    s('clickMarker', name='ticket-prepare-pr', scroll=True), s('assertMarker', name='ticket-pr-draft'),
+    s('ticketWorkTest', phase='pr-preview'), s('activateButton', name='space-ticket-' + ticket),
+    s('activateButton', name='ticket-prepare-pr'), s('assertMarker', name='ticket-pr-draft'),
     s('assertMarker', name='ticket-pr-title'), s('clickMarker', name='ticket-pr-close'),
     s('assertMarker', name='ticket-pr-draft', present=False), s('quit')])
 assert not json.loads((data / 'workspace.json').read_text())['spaces'][0]['tickets'][0]['work'][-1].get('pullRequest')

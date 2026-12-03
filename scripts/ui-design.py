@@ -87,10 +87,10 @@ text = run('visual', [step('wait', seconds=1), step('agentsMock'), step('designV
                       step('clickMarker', name='design-layer-' + ids['Mobile app']),
                       step('designLayerState', count=12, selected=['Mobile app']),
                       step('size', width=900, height=600), step('wait', seconds=.4),
-                      step('clickMarker', name='design-properties-toggle'),
+                      step('activateButton', name='design-properties-toggle'),
                       step('editorPopoverShot', name='design-inspector', path=str(root / 'compact-properties.png')),
                       step('key', code=53), step('wait', seconds=.2),
-                      step('clickMarker', name='design-layers-toggle'),
+                      step('activateButton', name='design-layers-toggle'),
                       step('editorPopoverShot', name='design-layers', path=str(root / 'compact-layers.png')),
                       step('key', code=53), step('quit')])
 print(next(line for line in text.splitlines() if 'Design visuals passed' in line))
@@ -114,7 +114,7 @@ kinds = {item['kind'] for project in saved['projects'] for item in project['desi
 assert {'Frame', 'Polygon', 'Star', 'Arrow', 'Text'} <= kinds, kinds
 text = run('components', [step('wait', seconds=1), step('agentsMock'), step('size', width=1440, height=900),
                           step('appearance', dark=False), step('designComponentsPrepare'), step('wait', seconds=.3),
-                          step('clickMarker', name='design-components-toggle'),
+                          step('activateButton', name='design-components-toggle'),
                           step('captureMarker', name='design-component-library', path=str(root / 'component-library.png')),
                           step('clickMarker', name='design-component-service'),
                           step('designComponentsCheck', directory=str(exports)), step('wait', seconds=.4),

@@ -54,14 +54,11 @@ struct ProjectDesignView: View {
     private var foldedPanels: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
-                Button { canvas.showsImport = true } label: {
+                FixtureButton(name: "design-import-toggle", action: { canvas.showsImport = true }) {
                     Label { if width >= 800 { Text(importLabel) } } icon: { Image(systemName: "square.and.arrow.down") }
                 }
                 .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true)).accessibilityLabel("Import design from project")
-                #if DEBUG
-                .background(DebugViewMarker(name: "design-import-toggle"))
-                #endif
-                Button { showsComponents.toggle() } label: {
+                FixtureButton(name: "design-components-toggle", action: { showsComponents.toggle() }) {
                     Label { if width >= 800 { Text("Components") } } icon: { Image(systemName: "square.stack.3d.up") }
                 }
                     .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
@@ -72,9 +69,6 @@ struct ProjectDesignView: View {
                             canvas.insertComponent(component)
                         }
                     }
-                    #if DEBUG
-                    .background(DebugViewMarker(name: "design-components-toggle"))
-                    #endif
                 Menu {
                     Button("Components & design tokens…") { canvas.showsSystem = true }
                     Button("Insert template…") { canvas.showsTemplates = true }
@@ -89,14 +83,11 @@ struct ProjectDesignView: View {
                     Label { if width >= 800 { Text("Diagram") } } icon: { Image(systemName: "square.grid.3x3") }
                 }
                 .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Diagram actions")
-                Button { canvas.showsHealth = true } label: {
+                FixtureButton(name: "design-health-toggle", action: { canvas.showsHealth = true }) {
                     Label { if width >= 800 { Text("Health") } } icon: { Image(systemName: "checkmark.shield") }
                 }.buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true)).accessibilityLabel("Design health")
-                #if DEBUG
-                .background(DebugViewMarker(name: "design-health-toggle"))
-                #endif
                 if !hasLayers {
-                    Button { showsLayers.toggle() } label: {
+                    FixtureButton(name: "design-layers-toggle", action: { showsLayers.toggle() }) {
                         Label { if width >= 800 { Text("Layers") } } icon: { Image(systemName: "square.3.layers.3d") }
                     }
                     .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
@@ -104,12 +95,9 @@ struct ProjectDesignView: View {
                     .popover(isPresented: $showsLayers, arrowEdge: .bottom) {
                         DesignLayersPanel(canvas: canvas, projectName: project.name).frame(width: 250, height: 380)
                     }
-                    #if DEBUG
-                    .background(DebugViewMarker(name: "design-layers-toggle"))
-                    #endif
                 }
                 if !hasInspector {
-                    Button { showsInspector.toggle() } label: {
+                    FixtureButton(name: "design-properties-toggle", action: { showsInspector.toggle() }) {
                         Label { if width >= 800 { Text("Properties") } } icon: { Image(systemName: "slider.horizontal.3") }
                     }
                     .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
@@ -117,9 +105,6 @@ struct ProjectDesignView: View {
                     .popover(isPresented: $showsInspector, arrowEdge: .bottom) {
                         DesignInspector(canvas: canvas).frame(width: 250, height: 480)
                     }
-                    #if DEBUG
-                    .background(DebugViewMarker(name: "design-properties-toggle"))
-                    #endif
                 }
             }
             .modifier(DesignFloatingSurface())
