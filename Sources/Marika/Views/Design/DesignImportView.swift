@@ -39,6 +39,7 @@ struct DesignImportView: View {
 
     private var sourcePicker: some View {
         @Bindable var model = model
+        let canGenerate = !model.loading && !model.working && !model.selected.isEmpty
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Picker("Agent", selection: $model.agent) {
@@ -93,9 +94,11 @@ struct DesignImportView: View {
                 if model.run?.status == .applied { Label("Previous import added", systemImage: "checkmark.circle").foregroundStyle(.secondary).font(.caption) }
                 Spacer()
                 Button("Generate design draft") { Task { await model.generate() } }
-                    .buttonStyle(WorkspaceButtonStyle(kind: .primary)).disabled(model.loading || model.working || model.selected.isEmpty)
+                    .buttonStyle(WorkspaceButtonStyle(kind: .primary)).disabled(!canGenerate)
                     #if DEBUG
-                    .background(DebugViewMarker(name: "design-import-generate"))
+                    .background {
+                        if canGenerate { DebugViewMarker(name: "design-import-generate") }
+                    }
                     #endif
             }
         }

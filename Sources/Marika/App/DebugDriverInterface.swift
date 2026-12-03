@@ -51,12 +51,12 @@
             case "toolSection":
                 guard let sheet = window()?.attachedSheet, let content = sheet.contentView,
                       let picker = marker(in: content, named: "project-tool-sections") else { throw DriverError("Project settings not open") }
-                try click(picker, in: sheet, fractionX: (CGFloat(step["index"]?.int ?? 0) + 0.5) / 4)
+                try await click(picker, in: sheet, fractionX: (CGFloat(step["index"]?.int ?? 0) + 0.5) / 4)
                 try await pause(0.2)
             case "gitStageHunk":
                 guard let window = window(), let view = window.contentView,
                       let button = marker(in: view, named: "git-hunk-stage-0") else { throw DriverError("Hunk action not found") }
-                try click(button, in: window)
+                try await click(button, in: window)
                 try await pause(0.5)
             case "terminalTest":
                 guard let project = model.selectedProject else { throw DriverError("No project") }
@@ -95,7 +95,7 @@
             case "statsGenerate":
                 guard let window = window(), let content = window.contentView,
                       let button = marker(in: content, named: "stats-run-review") else { throw DriverError("Review button not found") }
-                try click(button, in: window)
+                try await click(button, in: window)
                 try await pause(0.3)
                 guard let project = model.selectedProject, let id = model.project(id: project.id)?.statsAgentID else { throw DriverError("Review agent missing") }
                 for _ in 0..<240 where model.controllers[id]?.isBusy == true {
@@ -130,7 +130,7 @@
                     for window in NSApp.windows where window.isVisible {
                         guard let root = window.contentView, let target = marker(in: root, named: name) else { continue }
                         if step["scroll"]?.bool == true { target.scrollToVisible(target.bounds); try await pause(0.15) }
-                        try click(target, in: window, fractionX: CGFloat(step["fraction"]?.double ?? 0.5))
+                        try await click(target, in: window, fractionX: CGFloat(step["fraction"]?.double ?? 0.5))
                         try await pause(0.3)
                         return true
                     }

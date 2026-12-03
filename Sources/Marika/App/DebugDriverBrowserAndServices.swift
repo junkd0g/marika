@@ -73,7 +73,7 @@
                       let project = model.selectedProject, let api = model.projectRuntimeTools[project.id]?.api,
                       let id = api.selectedRequestID else { throw DriverError("Send control not found") }
                 let previous = api.result(for: id)?.id
-                try click(button, in: window)
+                try await click(button, in: window)
                 let failure = step["failure"]?.bool == true
                 for _ in 0..<100 {
                     if let result = api.result(for: id), result.id != previous {

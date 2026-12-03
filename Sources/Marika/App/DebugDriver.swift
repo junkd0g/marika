@@ -390,7 +390,7 @@
             if let folder = step["directory"]?.string { try snapshot(to: folder + "/review-dark.png", title: nil) }
             guard let window = window(), let content = window.contentView,
                   let tests = marker(in: content, named: "agent-review-tests") else { throw DriverError("Test action missing from review") }
-            try click(tests, in: window); try await pause(0.3)
+            try await click(tests, in: window); try await pause(0.3)
             for _ in 0..<400 { if !review.testsRunning { break }; try await pause(0.05) }
             guard review.testResult?.succeeded == true else { throw DriverError("Review tests failed: " + (review.testError ?? review.testResult?.output ?? "No result")) }
             guard let nextHunk = review.hunks.first else { throw DriverError("No first hunk") }
@@ -721,7 +721,7 @@
             guard model.controllers.count == before,
                   let result = marker(in: content, named: "chat-history-result-history-1") else { throw DriverError("Search did not find saved history without loading agents") }
             try snapshot(to: directory + "/history-results.png", title: nil, sheet: true)
-            try click(result, in: sheet)
+            try await click(result, in: sheet)
             for _ in 0..<100 {
                 if model.selectedSessionID == target.id, marker(in: root, named: "chat-history-target") != nil { break }
                 try await pause(0.05)
@@ -850,8 +850,12 @@
             return nil
         }
 
-        static func click(_ view: NSView, in window: NSWindow, fractionX: CGFloat = 0.5) throws {
-            if !window.isKeyWindow, window.canBecomeKey { window.makeKeyAndOrderFront(nil) }
+        static func click(_ view: NSView, in window: NSWindow, fractionX: CGFloat = 0.5) async throws {
+            if !NSApp.isActive { NSApp.activate() }
+            if !window.isKeyWindow, window.canBecomeKey {
+                window.makeKeyAndOrderFront(nil)
+                try await pause(0.05)
+            }
             let bounds = view.bounds
             let center = NSPoint(x: bounds.minX + bounds.width * fractionX, y: bounds.midY)
             if !view.visibleRect.contains(center) {
@@ -864,6 +868,10 @@
             }
             let localPoint = visible.contains(center) ? center : NSPoint(x: visible.midX, y: visible.midY)
             let point = view.convert(localPoint, to: nil)
+            if let root = window.contentView {
+                let hit = root.hitTest(root.superview?.convert(point, from: nil) ?? point)
+                log("click \(view.identifier?.rawValue ?? "?") at \(point), hit=\(hit.map { String(describing: type(of: $0)) } ?? "none"), active=\(NSApp.isActive), key=\(window.isKeyWindow)")
+            }
             guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                       context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
@@ -871,8 +879,11 @@
                       timestamp: ProcessInfo.processInfo.systemUptime + 0.02, windowNumber: window.windowNumber,
                       context: nil, eventNumber: 2, clickCount: 1, pressure: 0)
             else { throw DriverError("could not create click") }
+            // Keep both halves in AppKit's event loop so SwiftUI and AppKit trackers
+            // see the same current event and window state.
+            NSApp.postEvent(down, atStart: false)
             NSApp.postEvent(up, atStart: false)
-            window.sendEvent(down)
+            try await pause(0.05)
         }
 
         static func tables(in view: NSView) -> [NSTableView] {
