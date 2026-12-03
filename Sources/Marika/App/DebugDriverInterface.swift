@@ -127,9 +127,17 @@
             case "clickMarker":
                 let name = step["name"]?.string ?? ""
                 for _ in 0..<40 {
-                    for window in NSApp.windows where window.isVisible {
-                        guard let root = window.contentView, let target = marker(in: root, named: name) else { continue }
+                    let ordered = NSApp.orderedWindows
+                    let panels = NSApp.windows.filter { !ordered.contains($0) }
+                    for window in ordered + panels where window.isVisible {
+                        guard let root = window.contentView else { continue }
+                        root.layoutSubtreeIfNeeded()
+                        guard let target = marker(in: root, named: name), target.window === window else { continue }
                         if step["scroll"]?.bool == true { target.scrollToVisible(target.bounds); try await pause(0.15) }
+                        let bounds = target.convert(target.bounds, to: nil)
+                        try await pause(0.05)
+                        guard target.window === window, marker(in: root, named: name) === target,
+                              target.convert(target.bounds, to: nil) == bounds else { continue }
                         try await click(target, in: window, fractionX: CGFloat(step["fraction"]?.double ?? 0.5))
                         try await pause(0.3)
                         return true
