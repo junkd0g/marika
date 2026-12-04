@@ -60,18 +60,17 @@ actor LiveChatFixture: PocketRequesting {
 
 extension AppState {
     /// Runs against an isolated, provisioned runner through the real Pocket transport.
-    func checkRunnerOnDevice() async {
-        let name = "Pocket runner device verification"
-        let receipt = URL.documentsDirectory.appendingPathComponent("PocketRunnerProof.json")
+    func checkRunnerOnDevice(_ runID: UUID) async {
+        let receipt = URL.documentsDirectory.appendingPathComponent("PocketRunnerProof-" + runID.uuidString + ".json")
         do {
             var pending: PocketWorkflow?
             for _ in 0..<25 {
                 await refresh()
-                pending = snapshot?.workflows?.first(where: { $0.name == name && $0.status == .approval })
+                pending = snapshot?.workflows?.first(where: { $0.id == runID && $0.status == .approval })
                 if pending != nil { break }
                 try await Task.sleep(for: .milliseconds(400))
             }
-            guard let pending else { throw PocketError("The fixture workflow did not reach Pocket.") }
+            guard let pending else { throw PocketError(error ?? "The fixture workflow did not reach Pocket.") }
             let review = try await reviewWorkflow(pending)
             guard review.steps.contains(where: { $0.output == "Confirm the observed result." }) else {
                 throw PocketError("The workflow's approval evidence is missing.")

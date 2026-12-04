@@ -65,8 +65,9 @@ Mac for these operations.
 
 On the runner Mac, start the [workflow host](engineering-tools.md#run-a-workflow-host) with
 `--pair-pocket`. Paste the printed link into Pocket within five minutes. For local network
-pairing, keep the Mac’s LAN address stable. The runner uses port 8769 by default or the
-`pocketPort` in its profile. For Internet pairing, set `MARIKA_RUNNER_RELAY_URL` to your
+pairing, keep the Mac’s LAN address stable. The runner uses port 8769 by default. Set
+`pocketHost` and `pocketPort` in the profile to use a specific private interface and port.
+For Internet pairing, set `MARIKA_RUNNER_RELAY_URL` to your
 relay’s WSS address and supply its access key on stdin when starting with `--pair-pocket`.
 On later starts, omit `--pair-pocket` and use the same state directory. The runner reconnects
 with its own Keychain records and keeps the Mac app’s Pocket connection separate.

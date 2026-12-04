@@ -28,14 +28,19 @@ final class PocketPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 struct MarikaPocketApp: App {
     @UIApplicationDelegateAdaptor(PocketPushDelegate.self) private var push
     @State private var state = AppState()
+    #if DEBUG
+    @State private var checkingRunner = false
+    #endif
     var body: some Scene {
         WindowGroup {
             ContentView().environment(state)
             #if DEBUG
-                .task {
-                    if ProcessInfo.processInfo.arguments.contains("--runner-device-check") {
-                        await state.checkRunnerOnDevice()
-                    }
+                .onAppear {
+                    let arguments = ProcessInfo.processInfo.arguments
+                    guard !checkingRunner, let flag = arguments.firstIndex(of: "--runner-device-check"),
+                          arguments.indices.contains(flag + 1), let id = UUID(uuidString: arguments[flag + 1]) else { return }
+                    checkingRunner = true
+                    Task { await state.checkRunnerOnDevice(id) }
                 }
             #endif
         }

@@ -229,9 +229,9 @@ import Observation
                 var response = PocketResponse()
                 response.workflow = PocketWorkflowReview(workflow: workflow(current, projectID: projectID),
                     steps: current.steps.map { stage in
-                        let body = stage.status == .approval ? stage.step.instruction : stage.output
+                        let body = stage.status == .approval ? stage.step.instruction : String(stage.output.suffix(2_000))
                         return .init(id: stage.step.id, name: stage.step.name, status: stage.status.rawValue,
-                                     output: String(body.suffix(2_000)), sourceDigest: stage.verification?.snapshot?.digest, sessionID: stage.sessionID)
+                                     output: body, sourceDigest: stage.verification?.snapshot?.digest, sessionID: stage.sessionID)
                     }, error: current.error)
                 return response
             }
