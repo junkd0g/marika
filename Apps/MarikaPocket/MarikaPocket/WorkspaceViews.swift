@@ -50,6 +50,8 @@ struct ConversationView: View {
     @State private var following = true
     @State private var dragging = false
     @State private var awayFromBottom = false
+    @State private var showsReview = false
+    @State private var reviewApproval = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -112,6 +114,9 @@ struct ConversationView: View {
                             Button("Deny", role: .destructive) { Task { await state.action("approval", decision: "deny") } }
                             Spacer()
                             if approval.canApprove { Button("Allow once") { Task { await state.action("approval", decision: "allow") } }.buttonStyle(.borderedProminent) }
+                            else if approval.plan != nil || approval.questions != nil {
+                                Button("Review…") { reviewApproval = true }.buttonStyle(.borderedProminent)
+                            }
                             else { Text("Answer on your Mac").font(.caption).foregroundStyle(.secondary) }
                         }
                     }.padding().background(Color.orange.opacity(0.1))
@@ -129,8 +134,120 @@ struct ConversationView: View {
                     .accessibilityLabel("Send message").accessibilityIdentifier("send-message")
             }.padding(12).background(.bar)
         }.navigationTitle(state.conversation?.chat.title ?? "Conversation").navigationBarTitleDisplayMode(.inline)
-            .toolbar { if state.isWorking { Button("Stop", role: .destructive) { stopping = true } } }
+            .toolbar {
+                if state.isWorking { Button("Stop", role: .destructive) { stopping = true } }
+                Button("Review", systemImage: "doc.text.magnifyingglass") { showsReview = true }.disabled(state.conversation == nil)
+            }
             .confirmationDialog("Stop this agent on your Mac?", isPresented: $stopping) { Button("Stop agent", role: .destructive) { Task { await state.action("stop") } } }
+            .sheet(isPresented: $showsReview) {
+                if let id = state.conversation?.chat.id { PocketReviewView(sessionID: id) }
+            }
+            .sheet(isPresented: $reviewApproval) {
+                if let approval = state.conversation?.approval { PocketApprovalReview(approval: approval).id(approval.id) }
+            }
+    }
+}
+
+private struct PocketApprovalReview: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.dismiss) private var dismiss
+    let approval: PocketApproval
+    @State private var selections: [String: [String]] = [:]
+    @State private var custom: [String: String] = [:]
+    private var answers: [String: [String]] {
+        var result = selections
+        for question in approval.questions ?? [] {
+            let answer = custom[question.id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !answer.isEmpty { result[question.id] = question.multiple ? (result[question.id] ?? []) + [answer] : [answer] }
+        }
+        return result
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let plan = approval.plan {
+                    Text(plan).textSelection(.enabled)
+                }
+                ForEach(approval.questions ?? []) { question in
+                    Section(question.title) {
+                        Text(question.prompt)
+                        ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
+                            Button {
+                                let current = selections[question.id] ?? []
+                                if current.contains(option.answer) {
+                                    selections[question.id] = current.filter { $0 != option.answer }
+                                } else {
+                                    selections[question.id] = question.multiple ? current + [option.answer] : [option.answer]
+                                    if !question.multiple { custom[question.id] = nil }
+                                }
+                            } label: {
+                                Label(option.label, systemImage: selections[question.id]?.contains(option.answer) == true ? "checkmark.circle.fill" : "circle")
+                            }
+                            if !option.detail.isEmpty { Text(option.detail).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        if question.freeText {
+                            TextField("Your answer", text: Binding(get: { custom[question.id] ?? "" }, set: { custom[question.id] = $0 }))
+                        }
+                    }
+                }
+            }
+            .navigationTitle(approval.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { for question in approval.questions ?? [] { selections[question.id] = question.defaults } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(approval.plan == nil ? "Send answers" : "Approve plan") {
+                        let payload = answers
+                        Task {
+                            await state.action("approval", decision: approval.plan == nil ? "answers" : "plan",
+                                               answers: payload, plan: approval.plan, approvalID: approval.id)
+                            if state.error == nil { dismiss() }
+                        }
+                    }
+                    .disabled((approval.questions ?? []).contains { !$0.optional && (answers[$0.id] ?? []).isEmpty })
+                }
+            }
+        }
+    }
+}
+
+private struct PocketReviewView: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.dismiss) private var dismiss
+    let sessionID: UUID
+    @State private var review: PocketReview?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let review {
+                    if let commit = review.baseCommit { Text("Base \(commit)").font(.caption.monospaced()).textSelection(.enabled) }
+                    ForEach(review.plans) { item in DisclosureGroup(item.title) { Text(item.body).textSelection(.enabled) } }
+                    ForEach(review.checks) { item in DisclosureGroup(item.title) { Text(item.body).font(.caption.monospaced()).textSelection(.enabled) } }
+                    if !review.changedFiles.isEmpty {
+                        Section("Changed files") { ForEach(review.changedFiles, id: \.self) { Text($0).font(.caption.monospaced()) } }
+                    }
+                    if let diff = review.diff, !diff.isEmpty {
+                        Section("Diff") {
+                            Text(diff).font(.caption.monospaced()).textSelection(.enabled)
+                            if review.diffTruncated { Text("Open the full diff on your Mac.").foregroundStyle(.secondary) }
+                        }
+                    }
+                    if review.plans.isEmpty && review.checks.isEmpty && review.changedFiles.isEmpty {
+                        Text("No plans, checks or finished changes are available for this conversation.").foregroundStyle(.secondary)
+                    }
+                } else if let error { Text(error).foregroundStyle(.secondary) }
+                else { ProgressView("Loading review…") }
+            }
+            .navigationTitle("Review")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task {
+                do { review = try await state.review(sessionID) }
+                catch { self.error = error.localizedDescription }
+            }
+        }
     }
 }
 

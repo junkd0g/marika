@@ -8,7 +8,7 @@ import Observation
 final class AppModel {
     typealias ProjectTab = ProjectPanel
     let updates = AppUpdates()
-    let pocket = PocketWorkspace()
+    let pocket: PocketWorkspace
     let signIns = Dictionary(uniqueKeysWithValues: AgentKind.availableProviders.map { ($0, AgentSignIn()) })
 
     @ObservationIgnored let folderAccess = ProjectFolderAccess()
@@ -84,6 +84,7 @@ final class AppModel {
     }
     var runningSchedules = false
     @ObservationIgnored var workflowTasks: [UUID: Task<Void, Never>] = [:]
+    var workflowTicketSelection: UUID?
     @ObservationIgnored var workflowServer: BrowserBridgeServer?
     @ObservationIgnored var workflowServerGeneration = UUID()
     var workflowEndpoint: String?
@@ -163,6 +164,12 @@ final class AppModel {
         return browser
     }
 
+    func hasAgentCapacity(projectID: UUID) -> Bool {
+        let active = controllers.values.filter { $0.meta.projectID == projectID && $0.meta.agentTask != nil && $0.isBusy }.count
+        let reserved = launchingProjects.values.filter { $0 == projectID }.count
+        return active + reserved < AgentTaskPolicy.maxConcurrent
+    }
+
     @discardableResult
     func launchAgent(in project: Project, agent: AgentKind, settings: AgentSettings, prompt: String,
                      parentSessionID: UUID? = nil, isolated: Bool = true, name: String? = nil, queueID: UUID? = nil, sessionID: UUID = UUID(), ticketLaunch: TicketAgentLaunch? = nil, designImportID: UUID? = nil, images: [ImageAttachment] = [], modelWorkflow: ModelWorkflow? = nil, sharedWorkspace: AgentWorkspace? = nil, automationRunID: UUID? = nil) async throws -> SessionController {
@@ -184,9 +191,7 @@ final class AppModel {
         guard self.project(id: project.id) != nil else { throw AgentError.launchFailed("This project was removed.") }
         let parent = parentSessionID.flatMap { id in workspace.sessions.first { $0.id == id } }
         if parentSessionID != nil, parent == nil { throw AgentError.launchFailed("The parent chat was closed.") }
-        let activeCount = controllers.values.filter { $0.meta.projectID == project.id && $0.meta.agentTask != nil && $0.isBusy }.count
-        let reservedCount = launchingProjects.values.filter { $0 == project.id }.count
-        guard activeCount + reservedCount < AgentTaskPolicy.maxConcurrent else {
+        guard hasAgentCapacity(projectID: project.id) else {
             throw AgentError.launchFailed("Four agents are already working in this project. Wait for one to finish or stop it first.")
         }
         try AgentTaskPolicy.validateLaunch(in: project.id, parent: parent, sessions: workspace.sessions,
@@ -269,14 +274,19 @@ final class AppModel {
         scheduleSave()
     }
 
-    @ObservationIgnored let store: Store = {
+    @ObservationIgnored let store: Store
+
+    init(store: Store? = nil, pocketScope: String? = nil) {
+        self.pocket = PocketWorkspace(scope: pocketScope)
+        if let store { self.store = store; return }
         #if DEBUG
             if let path = DebugFixtureSettings.value("MARIKA_DATA") {
-                return Store(root: URL(fileURLWithPath: path))
+                self.store = Store(root: URL(fileURLWithPath: path))
+                return
             }
         #endif
-        return Store()
-    }()
+        self.store = Store()
+    }
     @ObservationIgnored private var shellEnvironment: [String: String] = [:]
     @ObservationIgnored var saveTask: Task<Void, Never>?
     @ObservationIgnored var dirtyTranscripts: Set<UUID> = []
@@ -286,7 +296,7 @@ final class AppModel {
 
     // MARK: Startup
 
-    func bootstrap() async {
+    func bootstrap(headless: Bool = false) async {
         guard !isReady else { return }
         do {
             workspace = try await store.loadWorkspace()
@@ -314,7 +324,7 @@ final class AppModel {
         showsWelcome = workspace.preferences.welcomeCompleted == false
         welcomeAgent = workspace.preferences.defaultAgent
         shellEnvironment = await captureEnvironment()
-        if let ids = UserDefaults.standard.stringArray(forKey: "PocketPendingSharedProjects") {
+        if !headless, let ids = UserDefaults.standard.stringArray(forKey: "PocketPendingSharedProjects") {
             let allowed = ids.compactMap(UUID.init(uuidString:)).filter { id in workspace.projects.contains { $0.id == id } }
             if !allowed.isEmpty {
                 var settings = PocketSettings(); settings.enabled = true; settings.projectIDs = allowed

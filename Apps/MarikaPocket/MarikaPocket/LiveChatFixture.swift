@@ -57,4 +57,34 @@ actor LiveChatFixture: PocketRequesting {
         return PocketConversation(chat: chat, messages: messages, approval: nil, revision: String(stage))
     }
 }
+
+extension AppState {
+    /// Runs against an isolated, provisioned runner through the real Pocket transport.
+    func checkRunnerOnDevice() async {
+        let name = "Pocket runner device verification"
+        let receipt = URL.documentsDirectory.appendingPathComponent("PocketRunnerProof.json")
+        do {
+            var pending: PocketWorkflow?
+            for _ in 0..<25 {
+                await refresh()
+                pending = snapshot?.workflows?.first(where: { $0.name == name && $0.status == .approval })
+                if pending != nil { break }
+                try await Task.sleep(for: .milliseconds(400))
+            }
+            guard let pending else { throw PocketError("The fixture workflow did not reach Pocket.") }
+            let review = try await reviewWorkflow(pending)
+            guard review.steps.contains(where: { $0.output == "Confirm the observed result." }) else {
+                throw PocketError("The workflow's approval evidence is missing.")
+            }
+            let result = try await reviewWorkflow(review.workflow, decision: "approve")
+            guard result.workflow.id == pending.id else { throw PocketError("Pocket approved a different run.") }
+            let data = try JSONEncoder().encode(["status": "approved", "run": pending.id.uuidString])
+            try data.write(to: receipt, options: .atomic)
+        } catch {
+            if let data = try? JSONEncoder().encode(["status": "failed", "message": error.localizedDescription]) {
+                try? data.write(to: receipt, options: .atomic)
+            }
+        }
+    }
+}
 #endif

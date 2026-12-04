@@ -25,7 +25,7 @@ public struct TicketPullRequestText: Equatable, Sendable {
     public let title: String
     public let body: String
 
-    public init(ticket: SpaceTicket, branch: PullRequestBranch, result: TicketWork.Result) {
+    public init(ticket: SpaceTicket, branch: PullRequestBranch, result: TicketWork.Result, evidence: [String] = []) {
         title = String((ticket.key + ": " + ticket.displayTitle).prefix(250))
         let listed = branch.files.prefix(40).map { "- " + Self.code($0) }.joined(separator: "\n")
         let more = branch.files.count > 40 ? "\n- And \(branch.files.count - 40) more files" : ""
@@ -38,6 +38,9 @@ public struct TicketPullRequestText: Equatable, Sendable {
             parts.append("## Checks recorded on the ticket\n- \(status) · \(Self.code(record.command)) · \(record.date.ISO8601Format())")
         } else {
             parts.append("## Checks recorded on the ticket\nNo checks recorded.")
+        }
+        if !evidence.isEmpty {
+            parts.append("## Linked verification evidence\n" + evidence.map { "- " + $0 }.joined(separator: "\n"))
         }
         body = parts.joined(separator: "\n\n")
     }

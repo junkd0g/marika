@@ -30,7 +30,7 @@ extension AppModel {
     func prepareTurn(_ session: SessionController, input: UserInput) async throws {
         guard let project = project(for: session.meta) else { return }
         if let id = session.meta.agentTask?.automationRunID, let run = workflowRun(id, projectID: project.id), run.active,
-           run.currentIndex.flatMap({ run.steps[$0].sessionID }) != session.id {
+           !run.steps.contains(where: { $0.sessionID == session.id && $0.status == .running }) {
             throw AgentError.launchFailed("Another workflow step owns this worktree. Continue or finish the workflow before sending a new turn here.")
         }
         if let id = session.meta.agentTask?.designImportID {

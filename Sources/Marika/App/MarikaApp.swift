@@ -26,6 +26,7 @@ struct MarikaApp: App {
                 }
         }
         .defaultSize(Self.initialWindowSize)
+        .defaultLaunchBehavior(WorkflowRunner.requested ? .suppressed : .automatic)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
         .commands { MarikaCommands(model: model) }
@@ -67,6 +68,17 @@ struct MarikaApp: App {
     private var pendingTicketID: UUID?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if WorkflowRunner.requested {
+            NSApp.setActivationPolicy(.prohibited)
+            Task {
+                do { exit(try await WorkflowRunner.run()) }
+                catch {
+                    FileHandle.standardError.write(Data(("Workflow runner: " + error.localizedDescription + "\n").utf8))
+                    exit(1)
+                }
+            }
+            return
+        }
         if PocketDeviceSetup.requested {
             Task {
                 do { try await PocketDeviceSetup.prepare(); exit(0) }

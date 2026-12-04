@@ -27,6 +27,24 @@ struct TicketWorkView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+        if let ticket, !ticket.archived, let projectID = ticket.projectID, let project = model.project(id: projectID), project.runtime == nil {
+            let runs = project.workflowRuns?.filter { $0.ticketID == ticket.id } ?? []
+            Button(runs.last.map { "Team runs · " + $0.status.rawValue.capitalized } ?? "Run with an agent team",
+                   systemImage: "person.3") {
+                navigate {
+                    model.workflowTicketSelection = ticket.id
+                    model.openProject(project, tab: .workflows)
+                }
+            }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            if let run = runs.last, run.teamReview != nil, work?.workflowRunID != run.id, ticket.status != .done {
+                Button("Review team result", systemImage: "checklist") {
+                    Task {
+                        do { try await model.reviewTeamResult(ticketID, runID: run.id); error = nil }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            }
+        }
         if let source = ticket?.qaSource {
             Button("Open QA evidence and retest", systemImage: "checklist") { navigate { model.openQA(source) } }
                 .buttonStyle(WorkspaceButtonStyle(compact: true))
@@ -39,6 +57,20 @@ struct TicketWorkView: View {
                     model.designCanvases[source.projectID]?.fitSelection()
                 }
             }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            if let project = model.project(id: source.projectID),
+               let test = project.qa?.cases.first(where: { $0.ticketID == ticketID && !$0.archived }) {
+                Button("Review visual QA", systemImage: "camera.viewfinder") {
+                    navigate {
+                        model.openProject(project, tab: .qa)
+                        let qa = model.qa(for: project)
+                        qa.section = "Cases"; qa.selectedCaseID = test.id
+                        if let address = test.steps.first?.automation?.value {
+                            model.browser(for: project).navigate(address)
+                            qa.openBrowser()
+                        }
+                    }
+                }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            }
         }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -84,13 +116,19 @@ struct TicketWorkView: View {
                         if model.project(id: work.projectID) != nil, model.workspace.sessions.contains(where: { $0.id == work.sessionID }) {
                             Button("Review changes", systemImage: "doc.text.magnifyingglass") {
                                 navigate {
-                                    if controller?.meta.agentTask?.workspace != nil { Task { await model.openAgentReview(work.sessionID) } }
+                                    if work.workflowRunID != nil || controller?.meta.agentTask?.workspace != nil { Task { await model.openAgentReview(work.sessionID) } }
                                     else if let project = model.project(id: work.projectID) { model.openProject(project); model.switchPanel(.changes) }
                                 }
                             }.buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true))
                                 .background(SpaceContentMarker(name: "ticket-work-changes"))
                         }
                         checks(work, controller: controller)
+                        if let project = model.project(id: work.projectID),
+                           project.artifacts?.contains(where: { $0.kind == .browser && $0.sessionID == work.sessionID }) == true {
+                            Button("Open browser evidence", systemImage: "camera.viewfinder") {
+                                navigate { model.showExperience("Artifacts", project: project) }
+                            }.buttonStyle(.link)
+                        }
                     }
                     let previous = (ticket.work ?? []).filter { $0.sessionID != work.sessionID }.reversed()
                     if !previous.isEmpty {
@@ -133,18 +171,16 @@ struct TicketWorkView: View {
                 else { Text("Draft PR #\(request.number) created").font(.caption).foregroundStyle(.secondary) }
             } else if !ticket.archived, work.sessionID == ticket.work?.last?.sessionID,
                       let project = model.project(id: work.projectID), project.runtime == nil {
-                FixtureButton(name: "ticket-prepare-pr", action: {
+                Button(preparingPR ? "Preparing…" : "Prepare PR…", systemImage: "arrow.triangle.branch") {
                     preparingPR = true
                     Task {
                         defer { preparingPR = false }
                         do { prDraft = try await model.prepareTicketPR(ticketID); error = nil }
                         catch { self.error = error.localizedDescription }
                     }
-                }) {
-                    Label(preparingPR ? "Preparing…" : "Prepare PR…", systemImage: "arrow.triangle.branch")
-                }
-                    .buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true))
+                }.buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true))
                     .disabled(preparingPR)
+                    .background(SpaceContentMarker(name: "ticket-prepare-pr"))
             }
         } else if work.sessionID == ticket.work?.last?.sessionID, work.result != nil {
             Divider()
@@ -164,7 +200,10 @@ struct TicketWorkView: View {
     @ViewBuilder private func checks(_ work: TicketWork, controller: SessionController?) -> some View {
         Divider()
         Text("Checks").font(.system(size: 11, weight: .semibold))
-        if let controller {
+        if let runID = work.workflowRunID, let run = model.workflowRun(runID, projectID: work.projectID) {
+            if run.sourceChecks.isEmpty { Text("Add a source check to the workflow and run it again before accepting.").font(.caption).foregroundStyle(.secondary) }
+            ForEach(Array(run.sourceChecks.enumerated()), id: \.offset) { _, record in savedChecks(record) }
+        } else if let controller {
             if controller.meta.taskVerification != nil { TaskVerificationFeedback(session: controller).font(.caption) }
             else { Text("Checks have not been run.").font(.caption).foregroundStyle(.secondary) }
             if let record = controller.meta.taskVerification {

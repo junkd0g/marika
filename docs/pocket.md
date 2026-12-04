@@ -51,10 +51,38 @@ requires a reachable LAN address; it is not the default remote-access solution.
 - **Conversation:** read recent messages and tool activity, send a message when the agent is
   idle, stop a running agent, and allow once or deny a pending tool approval.
 - **Activity:** open running agents and conversations waiting for input.
+- **Runs:** inspect steps and check output, approve paused workflows, retry failed or
+  interrupted work, and stop active runs. Decisions require the same run state you reviewed.
 - **Connection:** see connection status or remove the phone's saved connection.
 
-Plans and structured questions still require the Mac. History is bounded to recent text/tool
-activity; image attachments are not transferred yet. There is no push notification service.
+Use **Review** in a conversation to inspect its saved plans, workflow checks and the diff in
+an idle agent's worktree. An approval card can open a plan or structured questions on the phone.
+Plan approval keeps the provider's existing permission mode. Larger plans can be reviewed on
+the Mac. History is bounded to recent text and tool activity. The phone still uses an online
+Mac for these operations.
+
+## Pair with a workflow runner
+
+On the runner Mac, start the [workflow host](engineering-tools.md#run-a-workflow-host) with
+`--pair-pocket`. Paste the printed link into Pocket within five minutes. For local network
+pairing, keep the Mac’s LAN address stable. The runner uses port 8769 by default or the
+`pocketPort` in its profile. For Internet pairing, set `MARIKA_RUNNER_RELAY_URL` to your
+relay’s WSS address and supply its access key on stdin when starting with `--pair-pocket`.
+On later starts, omit `--pair-pocket` and use the same state directory. The runner reconnects
+with its own Keychain records and keeps the Mac app’s Pocket connection separate.
+
+For alerts while Pocket is closed, sign the iOS app with a provisioning profile that includes
+Push Notifications. Set `CODE_SIGN_ENTITLEMENTS` to `MarikaPocket/MarikaPocketPush.entitlements`
+and set `MARIKA_POCKET_APS_ENVIRONMENT` to `development` or `production` for that profile.
+Set these variables in the runner’s environment:
+
+- `MARIKA_POCKET_APNS_KEY_FILE` points to an absolute path to your Apple APNs signing key.
+- `MARIKA_POCKET_APNS_KEY_ID` and `MARIKA_POCKET_APNS_TEAM_ID` identify that key and Apple team.
+- `MARIKA_POCKET_APNS_TOPIC` matches Pocket’s signed bundle ID.
+- `MARIKA_POCKET_APNS_ENVIRONMENT=production` targets production APNs. The default is the sandbox.
+
+Enable **Approval alerts** under **Runs** on your phone. Alerts carry a generic message and
+omit project names, run data and approval details. You review and approve in Pocket.
 
 ## Development
 

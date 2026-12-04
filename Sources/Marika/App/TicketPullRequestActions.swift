@@ -19,6 +19,15 @@ extension AppModel {
     func prepareTicketPR(_ id: UUID, target: String? = nil) async throws -> TicketPullRequestDraft {
         let (ticket, work, project) = try ticketPRWork(id)
         let branch = try await RepositoryActions(root: project.url, environment: gitEnvironment).pullRequestBranch(target: target)
+        var evidence = await pullRequestEvidence(ticket: ticket, work: work, project: project, commit: branch.head)
+        if work.workflowRunID != nil {
+            try await verifyTeamSource(work, project: project)
+            evidence.insert("The team's passing checks match source commit \(branch.head).", at: 0)
+        }
+        if !evidence.isEmpty {
+            let verifiedBranch = try await RepositoryActions(root: project.url, environment: gitEnvironment).pullRequestBranch(target: branch.target)
+            guard verifiedBranch == branch else { throw TicketWorkError("The source changed while checking the linked evidence.") }
+        }
         let (current, latest, linked) = try ticketPRWork(id)
         guard work == latest, ticket == current, linked.url == project.url, let result = work.result else {
             throw TicketWorkError("The ticket changed. Review the latest work and try again.")
@@ -28,7 +37,31 @@ extension AppModel {
         let provider = hosting?.remote == branch.origin ? hosting?.provider : nil
         let repository = try HostingRepository(remote: branch.origin, provider: provider)
         return TicketPullRequestDraft(ticketID: id, work: work, repository: repository, branch: branch,
-                                      text: TicketPullRequestText(ticket: ticket, branch: branch, result: result))
+                                      text: TicketPullRequestText(ticket: ticket, branch: branch, result: result, evidence: evidence))
+    }
+
+    private func pullRequestEvidence(ticket: SpaceTicket, work: TicketWork, project: Project, commit: String) async -> [String] {
+        let teams = (project.workflowRuns ?? []).filter { $0.ticketID == ticket.id && $0.ticketContextDigest == work.contextDigest }
+        let sessions = Set([work.sessionID] + teams.flatMap { $0.steps.compactMap(\.sessionID) })
+        var links = (project.artifacts ?? []).filter { sessions.contains($0.sessionID) && $0.kind == .browser }.map {
+            "Browser artifact `\($0.id.uuidString)` · \($0.images.count) observed screens · \($0.date.ISO8601Format())."
+        }
+        let linked = (project.qa?.runs ?? []).filter { run in
+            run.finishedAt != nil && run.cases.contains { result in
+                result.testCase.ticketID == ticket.id || result.id == ticket.qaSource?.caseID
+            }
+        }.suffix(8)
+        if !linked.isEmpty {
+            let snapshot = try? await VerificationSnapshot.capture(at: project.url)
+            for run in linked {
+                let matching = run.cases.filter { $0.testCase.ticketID == ticket.id || $0.id == ticket.qaSource?.caseID }
+                let statuses = matching.map { $0.status.rawValue }.joined(separator: ", ")
+                let current = snapshot != nil && run.snapshot == snapshot && run.freshnessNote == nil
+                let source = current ? "Source matches `\(commit)`" : "Earlier or unverified source"
+                links.append("QA run `\(run.id.uuidString)` · \(statuses) · \(source).")
+            }
+        }
+        return links
     }
 
     func publishTicketPR(_ draft: TicketPullRequestDraft, title: String, body: String) async throws -> (TicketPullRequest, saved: Bool) {

@@ -52,6 +52,8 @@ public struct Project: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var iPhoneApp: IPhoneAppSettings?
     public var workflows: [AutomationWorkflow]?
     public var workflowRuns: [WorkflowRun]?
+    public var releaseNotesDraft: String?
+    public var preparedRelease: PreparedRelease?
 
     public init(id: UUID = UUID(), path: String, name: String? = nil) {
         self.id = id

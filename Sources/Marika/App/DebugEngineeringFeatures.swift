@@ -33,6 +33,79 @@ extension DebugDriver {
                   try String(contentsOf: result, encoding: .utf8) == "first\nsecond\n",
                   let agentID = completed.steps.last?.sessionID,
                   model.controllers[agentID]?.meta.agentTask?.workspace?.rootPath == completed.workspace?.rootPath else { throw DriverError("Workflow stages did not share a workspace or replayed a completed command") }
+            var first = WorkflowStep(name: "Worker A", kind: .command, instruction: "printf worker-a > worker-a.txt")
+            first.dependencies = []; first.usesOwnWorktree = true
+            var second = WorkflowStep(name: "Worker B", kind: .command, instruction: "printf worker-b > worker-b.txt")
+            second.dependencies = []; second.usesOwnWorktree = true
+            var combine = WorkflowStep(name: "Combine worker changes", kind: .combine, instruction: "Combine the workspace patches.")
+            combine.dependencies = [WorkflowDependency(first.id), WorkflowDependency(second.id)]
+            var check = WorkflowStep(name: "Verify combined files", kind: .command,
+                instruction: "test \"$(cat worker-a.txt)\" = worker-a && test \"$(cat worker-b.txt)\" = worker-b")
+            check.recordsSourceCheck = true
+            let team = AutomationWorkflow(name: "Parallel fixture", steps: [first, second, combine,
+                WorkflowStep(name: "Independent review", kind: .agent, instruction: "Review the resulting changes."), check])
+            let spaceID = model.selectedSpace.id
+            model.updateProject(project.id) { $0.spaceID = spaceID }
+            let ticketID = model.addSpaceTicket(in: spaceID)
+            guard let ticketID else { throw DriverError("Could not add team fixture ticket") }
+            model.updateSpaceTicket(ticketID, in: spaceID) {
+                $0.projectID = project.id; $0.title = "Combine the worker files"
+                $0.body = "Both files pass the combined command."
+            }
+            try await model.saveWorkflow(team, projectID: project.id)
+            let teamID = try await model.startWorkflow(team.id, projectID: project.id, ticketID: ticketID)
+            for _ in 0..<260 where model.workflowTasks[teamID] != nil { try await pause(0.05) }
+            guard let finished = model.workflowRun(teamID, projectID: project.id), finished.status == .completed,
+                  let a = finished.steps[0].workspace, let b = finished.steps[1].workspace,
+                  a.rootPath != b.rootPath, a.rootPath != finished.workspace?.rootPath,
+                  !FileManager.default.fileExists(atPath: project.path + "/worker-a.txt") else {
+                throw DriverError(model.workflowRun(teamID, projectID: project.id)?.error ?? "Team changes escaped their worktrees")
+            }
+            try await model.reviewTeamResult(ticketID, runID: teamID)
+            guard let recorded = model.ticketLocation(ticketID)?.ticket.work?.last, recorded.workflowRunID == teamID,
+                  let reviewerID = finished.teamReview?.sessionID else { throw DriverError("Team evidence was missing on the ticket") }
+            do { try await model.acceptTicketResult(ticketID); throw DriverError("The ticket accepted unapplied changes") }
+            catch is TicketWorkError {}
+            let review = AgentReviewWorkspace(model: model, projectID: project.id, sessionID: reviewerID)
+            await review.refresh()
+            await review.acceptRemaining()
+            guard review.error == nil else { throw DriverError(review.error ?? "Team patch failed") }
+            let changed = project.url.appendingPathComponent("unverified.txt")
+            try Data("changed after tests".utf8).write(to: changed)
+            do { try await model.acceptTicketResult(ticketID); throw DriverError("The ticket accepted changed source") }
+            catch is TicketWorkError {}
+            try FileManager.default.removeItem(at: changed)
+            try await model.acceptTicketResult(ticketID)
+            guard model.ticketLocation(ticketID)?.ticket.status == .done else { throw DriverError("Reviewed team result was not accepted") }
+            func git(_ arguments: [String]) async throws {
+                let result = try await Command.run(URL(fileURLWithPath: "/usr/bin/git"), arguments, workingDirectory: project.url)
+                if !result.succeeded { throw DriverError(result.errorOutput) }
+            }
+            try await git(["remote", "add", "origin", "https://github.com/fixture/marika.git"])
+            try await git(["update-ref", "refs/remotes/origin/main", "HEAD"])
+            try await git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
+            try await git(["checkout", "-qb", "fix/worker-files"])
+            try await git(["add", "worker-a.txt", "worker-b.txt"])
+            try await git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+                           "commit", "-qm", "Add worker files"])
+            let draft = try await model.prepareTicketPR(ticketID)
+            guard draft.text.body.contains("passing checks match source commit " + draft.branch.head),
+                  draft.branch.files == ["worker-a.txt", "worker-b.txt"] else {
+                throw DriverError("The ticket PR lost the source-checked team evidence")
+            }
+            log("Team result passed review, acceptance and exact-commit PR evidence checks")
+
+            var goal = AutomationWorkflow.verifiedGoal
+            goal.name = "Verified fixture"
+            goal.goal = WorkflowGoal(objective: "Keep checking until the observed fixture passes", attempts: 2)
+            goal.steps[1].instruction = "test -f checked-once && exit 0; touch checked-once; printf 'first check failed'; exit 1"
+            try await model.saveWorkflow(goal, projectID: project.id)
+            let goalID = try await model.startWorkflow(goal.id, projectID: project.id)
+            for _ in 0..<260 where model.workflowTasks[goalID] != nil { try await pause(0.05) }
+            guard let verified = model.workflowRun(goalID, projectID: project.id), verified.status == .completed,
+                  verified.goalAttempt == 2, verified.goalEvidence?.map(\.status) == [1, 0] else {
+                throw DriverError(model.workflowRun(goalID, projectID: project.id)?.error ?? "The goal did not recover from a failed check")
+            }
             var scheduled = AutomationWorkflow(name: "Scheduled fixture", steps: [WorkflowStep(name: "Scheduled command", kind: .command, instruction: "printf scheduled > scheduled.txt")])
             scheduled.cron = "0 * * * *"; scheduled.scheduleEnabled = true
             try await model.saveWorkflow(scheduled, projectID: project.id)

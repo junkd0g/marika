@@ -27,7 +27,54 @@ extension AppModel {
     }
 
     func ticketHasActiveWork(_ ticket: SpaceTicket) -> Bool {
-        (ticket.work ?? []).contains { controllers[$0.sessionID]?.isBusy == true }
+        if (ticket.work ?? []).contains(where: { controllers[$0.sessionID]?.isBusy == true }) { return true }
+        return ticket.projectID.flatMap(project(id:))?.workflowRuns?.contains { $0.ticketID == ticket.id && $0.active } == true
+    }
+
+    func reviewTeamResult(_ ticketID: UUID, runID: UUID) async throws {
+        guard let initial = ticketLocation(ticketID), let projectID = initial.ticket.projectID,
+              let run = workflowRun(runID, projectID: projectID), run.ticketID == ticketID,
+              let stage = run.teamReview, let sessionID = stage.sessionID, let area = run.workspace,
+              let session = workspace.sessions.first(where: { $0.id == sessionID }),
+              session.agentTask?.automationRunID == runID,
+              session.agentTask?.workspace?.workingPath == area.workingPath else {
+            throw TicketWorkError("Complete the team and its independent review first.")
+        }
+        if initial.ticket.work?.last?.workflowRunID == runID { return }
+        let launch = try ticketLaunchDraft(ticketID)
+        guard initial.ticket.work?.contains(where: { $0.workflowRunID == runID }) != true,
+              launch.contextDigest == run.ticketContextDigest,
+              launchingTickets.insert(ticketID).inserted else {
+            throw TicketWorkError("Start a new team run for the current ticket context.")
+        }
+        defer { launchingTickets.remove(ticketID) }
+        let changes = try await worktreeService.review(area)
+        try validateTicketLaunch(launch, projectID: projectID)
+        guard let latest = ticketLocation(ticketID), latest.ticket.work == initial.ticket.work else {
+            throw TicketWorkError("The ticket's work changed. Review the latest run.")
+        }
+        var work = TicketWork(sessionID: sessionID, projectID: projectID, contextDigest: launch.contextDigest, startedAt: run.createdAt)
+        work.workflowRunID = runID
+        work.result = .init(teamReply: stage.output, changedFiles: Array(Set(changes.hunks.map(\.path))).sorted(),
+                            finishedAt: run.updatedAt, verification: run.sourceChecks.last)
+        updateSpaceTicket(ticketID, in: latest.spaceID) {
+            $0.work = ($0.work ?? []) + [work]; $0.status = .inProgress
+        }
+        guard await save() else {
+            rollbackTicketWork(ticketID, sessionID: sessionID, previousStatus: latest.ticket.status)
+            throw TicketWorkError("Could not save the team result on the ticket.")
+        }
+    }
+
+    func verifyTeamSource(_ work: TicketWork, project: Project) async throws {
+        guard let runID = work.workflowRunID, let run = workflowRun(runID, projectID: project.id), run.teamReview?.sessionID == work.sessionID else {
+            throw TicketWorkError("The completed team run is unavailable.")
+        }
+        let candidate = try await VerificationSnapshot.capture(at: project.url)
+        let checks = run.sourceChecks
+        guard !checks.isEmpty, checks.allSatisfy({ $0.succeeded == true && $0.snapshot?.matchesContents(of: candidate) == true }) else {
+            throw TicketWorkError("The checkout must match the team's passed source checks. Apply all the reviewed changes and verify the same tree.")
+        }
     }
 
     func ticketLaunchDraft(_ id: UUID) throws -> TicketAgentLaunch {
@@ -108,6 +155,14 @@ extension AppModel {
         do {
             let context = try ticketContext(ticket.id)
             let controller = controllers[work.sessionID]
+            if let runID = work.workflowRunID {
+                guard !ticket.archived, work.contextDigest == context.digest, let run = workflowRun(runID, projectID: work.projectID),
+                      run.ticketID == ticket.id, run.teamReview?.sessionID == work.sessionID, run.sourceChecks.last?.succeeded == true,
+                      controller?.meta.agentTask?.workspace?.status != .discarded else {
+                    return TicketWorkError("Use a completed team run with a passing source check for the current ticket.")
+                }
+                return nil
+            }
             return work.acceptanceIssue(ticket: ticket, currentDigest: context.digest, session: controller?.meta,
                 summary: controller.flatMap { TaskCompletionSummary(items: $0.items) }, isBusy: controller?.isBusy ?? false,
                 checksRunning: taskVerifications[work.sessionID]?.running == true,
@@ -132,6 +187,10 @@ extension AppModel {
         }
         guard let current = ticketLocation(id), current.ticket.work?.last?.sessionID == work.sessionID else { throw TicketWorkError("The ticket's latest run changed. Review it again.") }
         if let issue = ticketAcceptanceIssue(current.ticket) { throw issue }
+        if work.workflowRunID != nil, let project = project(id: work.projectID) {
+            try await verifyTeamSource(work, project: project)
+            guard ticketLocation(id)?.ticket == current.ticket else { throw TicketWorkError("The current ticket changed during verification.") }
+        }
         let acceptedAt = Date(), previousStatus = current.ticket.status
         let workIndex = current.ticket.work!.count - 1
         updateSpaceTicket(id, in: current.spaceID) {

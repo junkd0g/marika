@@ -3,6 +3,67 @@ import Testing
 @testable import MarikaCore
 
 struct AutomationWorkflowTests {
+    @Test func longGoalsKeepTheObjectiveAndFitAnAgentTurn() throws {
+        var workflow = AutomationWorkflow.verifiedGoal
+        let objective = "Goal details " + String(repeating: "g", count: 7_000)
+        workflow.goal?.objective = objective
+        workflow.steps[0].instruction = String(repeating: "i", count: 16_000)
+        workflow.steps[1].instruction = "false"
+        try workflow.validate()
+        var run = WorkflowRun(workflow: workflow, trigger: "Manual", input: String(repeating: "t", count: 16_000))
+        _ = run.recordGoalCheck(at: 1, result: CommandResult(status: 1, stdout: Data("Check failed".utf8), stderr: Data(), timedOut: false))
+        let prompt = run.prompt(for: 0)
+        #expect(prompt.count <= 32_000)
+        #expect(prompt.contains(objective))
+        #expect(prompt.contains("Check failed"))
+    }
+
+    @Test func parallelRootsCanTakeDifferentBranchesAndRecoverTogether() throws {
+        var plan = AutomationWorkflow.agentTeam
+        try plan.validate()
+        var run = WorkflowRun(workflow: plan, trigger: "Manual", input: "Implement")
+        #expect(run.readySteps == [0, 1])
+        run.status = .running
+        run.steps[0].status = .running
+        run.steps[1].status = .running
+        run.recover()
+        #expect(run.steps[0].status == .interrupted && run.steps[1].status == .interrupted)
+        try run.retry()
+        #expect(run.readySteps == [0, 1])
+        var remediation = WorkflowStep(name: "Repair", kind: .agent, instruction: "Repair the failed work.")
+        remediation.dependencies = [WorkflowDependency(plan.steps[0].id, outcome: .failure)]
+        plan.steps.append(remediation)
+        try plan.validate()
+        run = WorkflowRun(workflow: plan, trigger: "Manual", input: "Implement")
+        run.steps[0].status = .failed
+        run.steps[1].status = .succeeded
+        run.skipUnmetBranches()
+        #expect(run.steps[2].status == .skipped)
+        #expect(run.readySteps == [5])
+        #expect(run.hasUnhandledFailure)
+        run.steps[5].status = .succeeded
+        #expect(!run.hasUnhandledFailure)
+    }
+
+    @Test func goalKeepsObservedEvidenceAndStopsAtAttemptLimit() throws {
+        var definition = AutomationWorkflow.verifiedGoal
+        definition.goal = WorkflowGoal(objective: "Run the regression check", attempts: 2)
+        definition.steps[1].instruction = "make test"
+        try definition.validate()
+        var run = WorkflowRun(workflow: definition, trigger: "Manual", input: "")
+        run.steps[0].status = .succeeded
+        let failed = CommandResult(status: 1, stdout: Data("Compilation failed".utf8), stderr: Data(), timedOut: false)
+        let retried = run.recordGoalCheck(at: 1, result: failed)
+        #expect(retried)
+        #expect(run.readySteps == [0] && run.goalAttempt == 2)
+        #expect(run.prompt(for: 0).contains("Compilation failed"))
+        let exhausted = run.recordGoalCheck(at: 1, result: failed)
+        #expect(!exhausted)
+        #expect(run.goalEvidence?.map(\.attempt) == [1, 2])
+        let restored = try JSONDecoder().decode(WorkflowRun.self, from: JSONEncoder().encode(run))
+        #expect(restored == run)
+    }
+
     @Test func runSnapshotsAndRecoveryPreserveCompletedWork() throws {
         var definition = AutomationWorkflow.triage
         try definition.validate()

@@ -43,8 +43,11 @@ and switch tabs in the same browser you see. Agent access begins off and require
 **Agent access** in the bottom bar to turn it off or on for every tab in this project; the choice
 is saved across app restarts. The same switch is under **••• → Agent Access**. Each project has a separate, persistent WebKit
 profile: cookies and sign-ins survive restarts, along with open tabs, bookmarks and history.
-Agent access remains separate from signing in to a website. Turning it on does not resolve
-a website's password, passkey or account-verification errors.
+Agent navigation opens a background tab for its conversation and leaves the selected manual
+tab in place. Agent tabs show the current action. Choose **Take over** to pause access to that
+tab and use it yourself, then **Return to agent** when it can continue. Agents can view shared
+manual tabs and need their own tab to interact with a page. Browser action screenshots are
+available from the linked ticket and in its draft PR's evidence summary.
 
 ## Research
 

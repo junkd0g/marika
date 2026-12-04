@@ -95,7 +95,10 @@ public struct PocketRequest: Codable, Sendable {
     public var requestID: UUID?
     public var approvalID: String?
     public var decision: String?
+    public var answers: [String: [String]]?
     public var revision: String?
+    public var workflowRunID: UUID?
+    public var pushToken: String?
     public init(_ operation: String) { self.operation = operation }
 }
 
@@ -109,6 +112,8 @@ public struct PocketResponse: Codable, Sendable {
     public var update: PocketConversationUpdate?
     public var unchanged: Bool?
     public var messageID: String?
+    public var review: PocketReview?
+    public var workflow: PocketWorkflowReview?
     public init(error: String? = nil) { self.error = error }
 }
 
@@ -117,8 +122,42 @@ public struct PocketSnapshot: Codable, Sendable {
     public var projects: [PocketProject]
     public var chats: [PocketChat]
     public var selectedSessionID: UUID?
+    public var workflows: [PocketWorkflow]?
     public init(name: String, projects: [PocketProject], chats: [PocketChat], selectedSessionID: UUID?) {
         self.name = name; self.projects = projects; self.chats = chats; self.selectedSessionID = selectedSessionID
+    }
+}
+
+public struct PocketWorkflow: Codable, Equatable, Identifiable, Sendable {
+    public enum Status: String, Codable, Sendable { case ready, running, approval, completed, failed, interrupted, cancelled }
+    public let id: UUID
+    public let projectID: UUID
+    public let name: String
+    public let status: Status
+    public let revision: String
+    public let updatedAt: Date
+    public init(id: UUID, projectID: UUID, name: String, status: Status, revision: String, updatedAt: Date) {
+        self.id = id; self.projectID = projectID; self.name = name; self.status = status; self.revision = revision; self.updatedAt = updatedAt
+    }
+}
+
+public struct PocketWorkflowReview: Codable, Sendable {
+    public struct Step: Codable, Identifiable, Sendable {
+        public let id: UUID
+        public let name: String
+        public let status: String
+        public let output: String
+        public let sourceDigest: String?
+        public let sessionID: UUID?
+        public init(id: UUID, name: String, status: String, output: String, sourceDigest: String?, sessionID: UUID?) {
+            self.id = id; self.name = name; self.status = status; self.output = output; self.sourceDigest = sourceDigest; self.sessionID = sessionID
+        }
+    }
+    public let workflow: PocketWorkflow
+    public let steps: [Step]
+    public let error: String?
+    public init(workflow: PocketWorkflow, steps: [Step], error: String?) {
+        self.workflow = workflow; self.steps = steps; self.error = error
     }
 }
 public struct PocketProject: Codable, Sendable, Identifiable {
@@ -150,7 +189,60 @@ public struct PocketApproval: Codable, Equatable, Sendable, Identifiable {
     public var title: String
     public var detail: String
     public var canApprove: Bool
-    public init(id: String, title: String, detail: String, canApprove: Bool) { self.id = id; self.title = title; self.detail = detail; self.canApprove = canApprove }
+    public var plan: String?
+    public var questions: [PocketQuestion]?
+    public init(id: String, title: String, detail: String, canApprove: Bool, plan: String? = nil, questions: [PocketQuestion]? = nil) {
+        self.id = id; self.title = title; self.detail = detail; self.canApprove = canApprove
+        self.plan = plan; self.questions = questions
+    }
+}
+
+public struct PocketQuestion: Codable, Equatable, Sendable, Identifiable {
+    public struct Option: Codable, Equatable, Sendable, Identifiable {
+        public var id: String { answer }
+        public let label: String
+        public let detail: String
+        public let answer: String
+        public init(label: String, detail: String, answer: String) {
+            self.label = label; self.detail = detail; self.answer = answer
+        }
+    }
+
+    public let id: String
+    public let title: String
+    public let prompt: String
+    public let options: [Option]
+    public let multiple: Bool
+    public let optional: Bool
+    public let freeText: Bool
+    public let defaults: [String]
+
+    public init(id: String, title: String, prompt: String, options: [Option], multiple: Bool, optional: Bool, freeText: Bool, defaults: [String]) {
+        self.id = id; self.title = title; self.prompt = prompt; self.options = options
+        self.multiple = multiple; self.optional = optional; self.freeText = freeText; self.defaults = defaults
+    }
+}
+
+public struct PocketReview: Codable, Sendable {
+    public struct Item: Codable, Sendable, Identifiable {
+        public let id: UUID
+        public let title: String
+        public let body: String
+        public init(id: UUID, title: String, body: String) {
+            self.id = id; self.title = title; self.body = body
+        }
+    }
+    public let plans: [Item]
+    public let checks: [Item]
+    public let baseCommit: String?
+    public let changedFiles: [String]
+    public let diff: String?
+    public let diffTruncated: Bool
+
+    public init(plans: [Item], checks: [Item], baseCommit: String?, changedFiles: [String], diff: String?, diffTruncated: Bool) {
+        self.plans = plans; self.checks = checks; self.baseCommit = baseCommit
+        self.changedFiles = changedFiles; self.diff = diff; self.diffTruncated = diffTruncated
+    }
 }
 public struct PocketConversation: Codable, Sendable {
     public var chat: PocketChat

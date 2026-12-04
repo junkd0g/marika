@@ -101,6 +101,39 @@ public actor AgentWorktrees {
         return try await snapshot(workspace, project: project)
     }
 
+    /// Assemble independently edited candidates in the team's disposable worktree.
+    public func combine(_ workers: [AgentWorkspace], into team: AgentWorkspace) async throws -> [String] {
+        let root = try validate(team)
+        guard !workers.contains(where: { $0.rootPath == team.rootPath }) else {
+            throw AgentWorktreeError(message: "A team worktree cannot be included in its own merge.")
+        }
+        let lock = try reviewLock(team)
+        defer { flock(lock, LOCK_UN); close(lock) }
+        var patch = Data()
+        var paths: Set<String> = []
+        for worker in workers {
+            let review = try await self.review(worker)
+            let changed = Set(review.hunks.map(\.path))
+            let conflicts = paths.intersection(changed).sorted()
+            guard conflicts.isEmpty else {
+                throw AgentWorktreeError(message: "Workers changed the same files. Review them separately: " + conflicts.joined(separator: ", "))
+            }
+            paths.formUnion(changed)
+            patch.append(review.patch)
+        }
+        if !patch.isEmpty {
+            do { try await applyPatch(patch, at: root, check: true) }
+            catch {
+                // A restored claim may refer to a combine that finished before its status was saved.
+                try await applyPatch(patch, at: root, check: true, reverse: true)
+                return paths.sorted()
+            }
+            try Task.checkCancellation()
+            try await applyPatch(patch, at: root, check: false)
+        }
+        return paths.sorted()
+    }
+
     private func snapshot(_ workspace: AgentWorkspace, project: URL?) async throws -> AgentChangeReview {
         guard workspace.status != .discarded else { throw AgentWorktreeError(message: "This worktree was discarded.") }
         let root = try validate(workspace)

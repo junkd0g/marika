@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 @MainActor @Observable final class AppState {
     var connection: PocketConnection?
@@ -14,6 +15,8 @@ import UIKit
     var lastRefresh: Date?
     var connected = false
     var connectionID = UUID()
+    var workflowAlerts = UserDefaults.standard.bool(forKey: "workflowAlerts")
+    var workflowAlertError: String?
     private var client: (any PocketRequesting)?
     private var refreshing = false
     private var liveSupported = true
@@ -178,15 +181,71 @@ import UIKit
             if let id = try await call(request).sessionID { await open(id) }
         } catch { self.error = friendly(error) }
     }
-    func action(_ operation: String, decision: String? = nil) async {
+    func action(_ operation: String, decision: String? = nil, answers: [String: [String]]? = nil,
+                plan: String? = nil, approvalID: String? = nil) async {
         guard let id = selectedSessionID else { return }
         do {
-            var request = PocketRequest(operation); request.sessionID = id; request.decision = decision; request.approvalID = conversation?.approval?.id
+            var request = PocketRequest(operation); request.sessionID = id; request.decision = decision
+            request.approvalID = approvalID ?? conversation?.approval?.id; request.answers = answers; request.text = plan
             _ = try await call(request); await refresh()
         } catch { self.error = friendly(error) }
     }
+    func review(_ id: UUID) async throws -> PocketReview {
+        var request = PocketRequest("review")
+        request.sessionID = id
+        guard let review = try await call(request).review else {
+            throw NSError(domain: "MarikaPocket", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Review is unavailable on this Mac."])
+        }
+        return review
+    }
+    func reviewWorkflow(_ run: PocketWorkflow, decision: String? = nil) async throws -> PocketWorkflowReview {
+        let epoch = connectionID
+        var request = PocketRequest(decision == nil ? "workflow" : "workflowAction")
+        request.projectID = run.projectID
+        request.workflowRunID = run.id
+        request.decision = decision
+        request.revision = run.revision
+        guard let result = try await call(request).workflow, epoch == connectionID, result.workflow.id == run.id else {
+            throw PocketError("This workflow is no longer available.")
+        }
+        if let i = snapshot?.workflows?.firstIndex(where: { $0.id == run.id }) { snapshot?.workflows?[i] = result.workflow }
+        return result
+    }
+
+    func requestWorkflowAlerts() async {
+        do {
+            guard try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) else {
+                throw PocketError("Enable notifications for Marika Pocket in iPhone Settings.")
+            }
+            workflowAlertError = nil
+            UIApplication.shared.registerForRemoteNotifications()
+        } catch { workflowAlertError = friendly(error) }
+    }
+
+    func configureWorkflowAlerts(token: String?) async {
+        let epoch = connectionID
+        do {
+            var request = PocketRequest("workflowAlerts"); request.pushToken = token
+            _ = try await call(request)
+            guard epoch == connectionID else { return }
+            workflowAlerts = token != nil
+            UserDefaults.standard.set(workflowAlerts, forKey: "workflowAlerts")
+            workflowAlertError = nil
+        } catch { if epoch == connectionID { workflowAlertError = friendly(error) } }
+    }
+
     func disconnect() {
-        connectionID = UUID(); client?.close(); client = nil; connection = nil; snapshot = nil; conversation = nil
+        if workflowAlerts, let client, let token = connection?.token {
+            Task {
+                var request = PocketRequest("workflowAlerts"); request.token = token
+                _ = try? await client.call(request)
+                client.close()
+            }
+        } else { client?.close() }
+        connectionID = UUID(); client = nil; connection = nil; snapshot = nil; conversation = nil
+        workflowAlerts = false; workflowAlertError = nil
+        UserDefaults.standard.set(false, forKey: "workflowAlerts")
         selectedSessionID = nil; connected = false; error = nil; clearOutgoing()
         try? PocketKeychain.write(nil)
     }

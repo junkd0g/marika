@@ -28,24 +28,38 @@ when an agent uses these tools; they are not attached to ordinary chats automati
 
 ## Workflows
 
+Choose **New goal** to give an agent an objective and one or more shell checks. Each check
+records its command, output, exit status and attempt. A failed check can send the agent through
+another attempt up to the configured limit. A timed-out check stops for review. Review the
+worktree and observed evidence from **Run history**. After restart, retry an interrupted step
+from its saved state.
+
+**New agent team** starts with independent worker worktrees, a combine step, a separate reviewer
+and an approval. Edit a step's dependencies to start it independently or wait for another
+step's success or failure. Only steps with their own worktrees run in parallel. **Combine changes**
+assembles disjoint worker patches in the team's worktree and reports overlapping files for
+separate review. Teammates can post progress on the run's **Team board**. Select a ticket to
+include its linked context and retain the link in run history.
+
 **Workflows → New workflow** starts an editable triage/fix/review template. Each step is an agent
 task, local shell command, or explicit human approval. Set the agent, permission mode and timeout
 for each agent step. Save, provide optional input, then choose **Run**.
 
-Every run snapshots its definition and works in one isolated Git worktree shared by its steps.
-Repository setup runs once when creating it. Completed outputs, step statuses, attempt counts and
+Every run snapshots its definition. Steps share an isolated Git worktree unless configured
+with their own worker worktree. Repository setup runs in each newly created worktree.
+Completed outputs, step statuses, attempt counts and
 agent conversations are saved locally. **Open agent** handles provider approval prompts;
 **Approve and continue** advances a workflow approval. **Review changes** opens the final agent's
 worktree review. Creating a run requires a Git repository with an initial commit.
 
-A failed or interrupted step stops the run. **Retry unfinished step** keeps completed steps and
-repeats the unfinished one. Review its output first: a command interrupted after making changes
+A failed step can activate an explicit failure branch. **Retry unfinished step** keeps completed steps
+and repeats failed or interrupted work. Review its output first, since an interrupted command
 may have already produced side effects. After app restart, active runs become interrupted and
 wait for this explicit retry. Completed steps do not replay. Cancelling a run interrupts its agent
 or command; removing a project also cancels its active workflows.
 
-Enable a cron schedule and choose a time zone for recurring runs. Schedules require the app to be
-open and the Mac awake; missed schedules produce one catch-up run, and runs of the same workflow
+Enable a cron schedule and choose a time zone for recurring runs. Schedules require Marika or the
+workflow runner to be open on an awake Mac. Missed schedules produce one catch-up run, and runs of the same workflow
 do not overlap. There are at most four running or queued workflows at once.
 
 Enable **Allow authenticated local webhooks** to accept POST requests at
@@ -56,6 +70,43 @@ must use a unique event ID; repeated IDs return the existing run rather than rep
 Accepted requests return HTTP 202, rejected requests HTTP 409, and unauthenticated requests HTTP
 401. External services need a user-configured local forwarder; Marika does not expose a public
 webhook server. Payloads become reference context for agent steps and never replace command text.
+
+### Run a workflow host
+
+Use **Export runner profile…** from Workflows. On the Mac that will run the jobs, install
+Marika and any configured agent CLI, sign in locally, and set `projectPath` in the exported
+profile to the local checkout. The profile contains the configured steps and optional setup
+command, so review them before starting it.
+
+```sh
+/Applications/Marika.app/Contents/MacOS/Marika --workflow-runner \
+  /absolute/path/marika-workflow-runner.json \
+  /absolute/path/marika-runner-state
+```
+
+Use a dedicated state directory outside the repository and desktop workspace. The runner
+locks it against a second runner and stores run results and agent sessions there. Add
+`--run-now WORKFLOW_UUID` for a one-shot run. It exits successfully when that run completes.
+Scheduled jobs and the loopback webhook remain available in the long-running host process.
+The runner pauses at steps that need interactive approval. Pair Pocket to the runner
+to inspect evidence, approve, retry, or stop its runs. See [Pocket runner setup](pocket.md#pair-with-a-workflow-runner).
+
+### Ship a ticket
+
+Choose **Workflow packs → Ship a Ticket**, set the **Verify the combined source** command,
+then choose the ticket and run the pack. For an existing workflow, mark a command in the
+shared worktree **Record a source check**. Verification compares the source inputs before
+and after the command. Use a check that leaves source files intact.
+
+After the run completes, open the ticket’s **Work** tab and choose **Review team result**.
+Review and apply the combined changes, then accept the result. Marika checks that the
+checkout still contains the tested files before allowing acceptance. Commit the reviewed changes
+on a branch to prepare a PR. The draft includes the checked commit, recorded commands, and
+available QA and browser evidence. Browser captures identify the run in which they were observed.
+
+The **Browser Regression** pack captures observed results for a browser scenario. The
+**Release Day** pack drafts notes and pauses for review. It has a Friday 10:00 schedule
+you can enable and change to your time zone.
 
 ## Git Hosting
 

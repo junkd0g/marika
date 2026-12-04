@@ -20,7 +20,8 @@ extension AppModel {
         await configureWorkflowWebhooks()
     }
 
-    @discardableResult func startWorkflow(_ id: UUID, projectID: UUID, input: String = "", trigger: String = "Manual", key: String? = nil) async throws -> UUID {
+    @discardableResult func startWorkflow(_ id: UUID, projectID: UUID, input: String = "", trigger: String = "Manual", key: String? = nil,
+                                          ticketID: UUID? = nil) async throws -> UUID {
         guard !isShuttingDown, isReady, !workspaceLoadFailed, let project = project(id: projectID),
               let definition = project.workflows?.first(where: { $0.id == id }) else { throw AgentError.launchFailed("This workflow is unavailable.") }
         try definition.validate()
@@ -32,11 +33,28 @@ extension AppModel {
             throw AgentError.launchFailed("Four workflows are already running. Wait for one to finish.")
         }
         guard project.workflowRuns?.contains(where: { $0.workflowID == id && $0.active }) != true else { throw AgentError.launchFailed("This workflow already has an active run.") }
-        guard input.count <= 16000 else { throw AgentError.launchFailed("Keep workflow input under 16,000 characters.") }
-        let run = WorkflowRun(workflow: definition, trigger: trigger, input: input, triggerKey: key)
+        let context = try ticketID.map { id in
+            guard let location = ticketLocation(id), !location.ticket.archived, location.spaceID == project.spaceID,
+                  location.ticket.projectID == projectID else { throw TicketWorkError("Choose a ticket in this project's Space.") }
+            guard location.ticket.status != .done, !ticketHasActiveWork(location.ticket), !launchingTickets.contains(id),
+                  !acceptingTickets.contains(id) else { throw TicketWorkError("Reopen the ticket or wait for its current work before starting a team run.") }
+            return try ticketContext(id)
+        }
+        let runInput = [context?.prompt, input.isEmpty ? nil : input].compactMap { $0 }.joined(separator: "\n\n")
+        guard runInput.count <= 16000 else { throw AgentError.launchFailed("Keep combined ticket context and workflow input under 16,000 characters.") }
+        var run = WorkflowRun(workflow: definition, trigger: trigger, input: runInput, triggerKey: key)
+        run.ticketID = ticketID
+        run.ticketContextDigest = context?.digest
+        let previousTicket = ticketID.flatMap(ticketLocation)
         updateProject(projectID) { $0.workflowRuns = ($0.workflowRuns ?? []) + [run] }
+        if let previousTicket, previousTicket.ticket.status == .todo {
+            updateSpaceTicket(previousTicket.ticket.id, in: previousTicket.spaceID) { $0.status = .inProgress }
+        }
         guard await save() else {
             updateProject(projectID) { $0.workflowRuns?.removeAll { $0.id == run.id } }
+            if let previousTicket, previousTicket.ticket.status == .todo {
+                updateSpaceTicket(previousTicket.ticket.id, in: previousTicket.spaceID) { if $0.status == .inProgress { $0.status = .todo } }
+            }
             throw AgentError.launchFailed("Could not save the run. No steps were started.")
         }
         runWorkflow(run.id, projectID: projectID)
@@ -44,6 +62,18 @@ extension AppModel {
     }
 
     func workflowRun(_ id: UUID, projectID: UUID) -> WorkflowRun? { project(id: projectID)?.workflowRuns?.first { $0.id == id } }
+    func postWorkflowUpdate(_ id: UUID, projectID: UUID, author: String, text: String) async throws {
+        let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !note.isEmpty, note.utf8.count <= 2000, workflowRun(id, projectID: projectID)?.active == true else {
+            throw AgentError.launchFailed("Only active workflows accept updates of up to 2,000 bytes.")
+        }
+        let update = WorkflowBoardUpdate(author: author, text: note)
+        changeWorkflowRun(id, projectID: projectID) { $0.board = Array((($0.board ?? []) + [update]).suffix(40)) }
+        guard await save() else {
+            changeWorkflowRun(id, projectID: projectID) { $0.board?.removeAll { $0.id == update.id } }
+            throw AgentError.launchFailed("The update could not be saved.")
+        }
+    }
     func changeWorkflowRun(_ id: UUID, projectID: UUID, _ update: (inout WorkflowRun) -> Void) {
         updateProject(projectID) {
             guard let index = $0.workflowRuns?.firstIndex(where: { $0.id == id }) else { return }
@@ -52,19 +82,31 @@ extension AppModel {
     }
 
     func resumeWorkflow(_ id: UUID, projectID: UUID, approve: Bool) async throws {
-        guard workflowTasks[id] == nil, var run = workflowRun(id, projectID: projectID) else { throw AgentError.launchFailed("This run is already working.") }
+        guard workflowTasks[id] == nil, let previous = workflowRun(id, projectID: projectID) else { throw AgentError.launchFailed("This run is already working.") }
+        var run = previous
         if approve { try run.approve() } else { try run.retry() }
         changeWorkflowRun(id, projectID: projectID) { $0 = run }
-        guard await save() else { throw AgentError.launchFailed("The updated run could not be saved.") }
+        guard await save() else {
+            changeWorkflowRun(id, projectID: projectID) { $0 = previous }
+            throw AgentError.launchFailed("The updated run could not be saved.")
+        }
         if run.status != .completed { runWorkflow(id, projectID: projectID) }
     }
 
     func cancelWorkflow(_ id: UUID, projectID: UUID) {
         workflowTasks[id]?.cancel()
-        if let run = workflowRun(id, projectID: projectID), let index = run.currentIndex, let session = run.steps[index].sessionID {
-            controllers[session]?.interrupt()
+        for step in workflowRun(id, projectID: projectID)?.steps ?? [] where step.status == .running {
+            if let sessionID = step.sessionID { controllers[sessionID]?.interrupt() }
         }
         changeWorkflowRun(id, projectID: projectID) { $0.status = .cancelled; $0.error = nil }
+    }
+
+    private struct StepResult: Sendable {
+        let index: Int
+        var output = ""
+        var failure: String?
+        var command: CommandResult?
+        var verification: TaskVerificationRecord?
     }
 
     private func runWorkflow(_ id: UUID, projectID: UUID) {
@@ -73,67 +115,60 @@ extension AppModel {
             guard let self else { return }
             defer { workflowTasks[id] = nil }
             do {
-                guard let project = project(id: projectID), var run = workflowRun(id, projectID: projectID) else { return }
+                guard let project = project(id: projectID), let run = workflowRun(id, projectID: projectID) else { return }
                 if run.workspace == nil {
-                    let isolated = try await worktreeService.create(for: project.url, id: run.id)
-                    guard let isolated else { throw AgentError.launchFailed("Workflows require a Git repository with an initial commit.") }
-                    do {
-                        if let command = project.tools?.setupCommand, !command.isEmpty {
-                            try await ProjectSetup.run(command: command, directory: URL(fileURLWithPath: isolated.workingPath), environment: gitEnvironment)
-                        }
-                        try Task.checkCancellation()
-                    } catch { try? await worktreeService.discard(isolated, project: project.url); throw error }
+                    let isolated = try await prepareWorkflowWorkspace(for: project.url, project: project, id: id)
                     changeWorkflowRun(id, projectID: projectID) { $0.workspace = isolated }
                     guard await save() else { throw AgentError.launchFailed("Could not save the workflow workspace.") }
                 }
-                while let current = workflowRun(id, projectID: projectID), let index = current.currentIndex {
+                while let current = workflowRun(id, projectID: projectID) {
                     try Task.checkCancellation()
                     guard !isShuttingDown, current.status != .cancelled else { return }
-                    run = current
-                    let step = run.steps[index].step
-                    if step.kind == .approval {
-                        changeWorkflowRun(id, projectID: projectID) { $0.status = .approval; $0.steps[index].status = .approval }
-                        await save(); return
+                    var run = current
+                    run.skipUnmetBranches()
+                    guard let first = run.readySteps.first else {
+                        run.status = run.hasUnhandledFailure ? .failed : .completed
+                        if run.status == .failed {
+                            run.error = run.steps.first(where: { $0.status == .failed }).map { String($0.output.prefix(2000)) }
+                        }
+                        changeWorkflowRun(id, projectID: projectID) { $0 = run }
+                        break
                     }
-                    let sessionID = UUID()
-                    changeWorkflowRun(id, projectID: projectID) {
-                        $0.status = .running; $0.error = nil
-                        $0.steps[index].status = .running; $0.steps[index].startedAt = Date(); $0.steps[index].attempts += 1
-                        if step.kind == .agent { $0.steps[index].sessionID = sessionID }
+                    if run.steps[first].step.kind == .approval {
+                        run.status = .approval
+                        run.steps[first].status = .approval
+                        changeWorkflowRun(id, projectID: projectID) { $0 = run }
+                        if await save() { pocket.notifyWorkflowApproval(projectID: projectID, model: self) }
+                        return
                     }
-                    // Persist the claim before a command or agent can touch the worktree.
-                    guard await save() else { throw AgentError.launchFailed("Could not save the step claim. No work was started.") }
-                    try Task.checkCancellation()
-                    let output: String
-                    if step.kind == .command {
-                        guard let directory = run.workspace?.workingPath else { throw AgentError.launchFailed("The workflow worktree is missing.") }
-                        let result = try await Command.run(URL(fileURLWithPath: "/bin/zsh"), ["-lc", step.instruction],
-                            workingDirectory: URL(fileURLWithPath: directory), environment: gitEnvironment,
-                            timeout: Double(step.timeoutSeconds), outputLimit: 64000)
-                        guard result.succeeded else { throw AgentError.launchFailed("Command \(result.timedOut ? "timed out" : "failed (exit \(result.status))").\n" + result.output + result.errorOutput) }
-                        output = result.output + result.errorOutput
+
+                    let batch: [Int]
+                    if run.steps[first].step.usesOwnWorktree == true {
+                        batch = Array(run.readySteps.filter {
+                            run.steps[$0].step.usesOwnWorktree == true && run.steps[$0].step.kind != .approval
+                        }.prefix(AgentTaskPolicy.maxConcurrent))
                     } else {
-                        guard let project = self.project(id: projectID), let isolated = run.workspace else { throw AgentError.launchFailed("The workflow project is unavailable.") }
-                        let session = try await launchAgent(in: project, agent: step.agent,
-                            settings: AgentSettings(model: step.model, mode: step.mode), prompt: run.prompt(for: index),
-                            isolated: false, name: String((run.name + ": " + step.name).prefix(80)), sessionID: sessionID, sharedWorkspace: isolated, automationRunID: id)
-                        output = try await waitForWorkflowAgent(session, timeout: step.timeoutSeconds)
+                        batch = [first]
                     }
-                    try Task.checkCancellation()
-                    guard workflowRun(id, projectID: projectID)?.status != .cancelled else { return }
-                    changeWorkflowRun(id, projectID: projectID) {
-                        $0.steps[index].status = .succeeded; $0.steps[index].finishedAt = Date(); $0.steps[index].output = String(output.suffix(64000))
+                    run.status = .running
+                    run.error = nil
+                    for index in batch {
+                        run.steps[index].status = .running
+                        run.steps[index].startedAt = Date()
+                        run.steps[index].attempts += 1
+                        if run.steps[index].step.kind == .agent { run.steps[index].sessionID = UUID() }
                     }
-                    guard await save() else { throw AgentError.launchFailed("Could not save the step result; the run has stopped.") }
+                    changeWorkflowRun(id, projectID: projectID) { $0 = run }
+                    guard await save() else { throw AgentError.launchFailed("Could not save the step claims. No work was started.") }
+                    try await executeWorkflowBatch(batch, runID: id, projectID: projectID)
                 }
-                changeWorkflowRun(id, projectID: projectID) { if $0.status != .cancelled { $0.status = .completed } }
             } catch {
                 let detail = error.localizedDescription
                 changeWorkflowRun(id, projectID: projectID) {
                     guard $0.status != .cancelled else { return }
                     $0.status = error is CancellationError ? .interrupted : .failed
-                    $0.error = error is CancellationError ? "The run stopped. Review the active step before retrying." : String(detail.prefix(2000))
-                    if let index = $0.currentIndex {
+                    $0.error = error is CancellationError ? "The run stopped. Review the active steps before retrying." : String(detail.prefix(2000))
+                    for index in $0.steps.indices where $0.steps[index].status == .running {
                         $0.steps[index].status = error is CancellationError ? .interrupted : .failed
                         $0.steps[index].output = error is CancellationError ? ($0.error ?? "") : String(detail.suffix(64000))
                     }
@@ -143,10 +178,120 @@ extension AppModel {
         }
     }
 
-    private func waitForWorkflowAgent(_ session: SessionController, timeout: Int) async throws -> String {
-        let deadline = Date().addingTimeInterval(Double(timeout))
+    private func executeWorkflowBatch(_ batch: [Int], runID: UUID, projectID: UUID) async throws {
+        let saved = await withTaskGroup(of: StepResult.self, returning: Bool.self) { group in
+            for index in batch {
+                group.addTask { await self.executeWorkflowStep(index, runID: runID, projectID: projectID) }
+            }
+            for await result in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    return false
+                }
+                changeWorkflowRun(runID, projectID: projectID) { run in
+                    guard run.status != .cancelled else { return }
+                    if let command = result.command, run.recordGoalCheck(at: result.index, result: command) { return }
+                    run.steps[result.index].status = result.failure == nil ? .succeeded : .failed
+                    run.steps[result.index].finishedAt = Date()
+                    run.steps[result.index].output = String((result.failure ?? result.output).suffix(64_000))
+                    run.steps[result.index].verification = result.verification
+                }
+                guard await save() else {
+                    group.cancelAll()
+                    return false
+                }
+            }
+            return true
+        }
+        try Task.checkCancellation()
+        guard saved else { throw AgentError.launchFailed("Could not save the step result. The run stopped.") }
+    }
+
+    private func prepareWorkflowWorkspace(for source: URL, project: Project, id: UUID) async throws -> AgentWorkspace {
+        guard let isolated = try await worktreeService.create(for: source, id: id) else {
+            throw AgentError.launchFailed("Workflows require a Git repository with an initial commit.")
+        }
         do {
-            while Date() < deadline {
+            if let command = project.tools?.setupCommand, !command.isEmpty {
+                try await ProjectSetup.run(command: command, directory: URL(fileURLWithPath: isolated.workingPath), environment: gitEnvironment)
+            }
+            try Task.checkCancellation()
+            return isolated
+        } catch {
+            try? await worktreeService.discard(isolated, project: project.url)
+            throw error
+        }
+    }
+
+    private func executeWorkflowStep(_ index: Int, runID: UUID, projectID: UUID) async -> StepResult {
+        do {
+            try Task.checkCancellation()
+            guard let run = workflowRun(runID, projectID: projectID), let project = project(id: projectID),
+                  let team = run.workspace else { throw AgentError.launchFailed("The workflow workspace is unavailable.") }
+            let stage = run.steps[index]
+            let step = stage.step
+            let area: AgentWorkspace
+            if step.usesOwnWorktree == true {
+                if let existing = stage.workspace { area = existing }
+                else {
+                    area = try await prepareWorkflowWorkspace(for: URL(fileURLWithPath: team.workingPath), project: project, id: UUID())
+                    changeWorkflowRun(runID, projectID: projectID) { $0.steps[index].workspace = area }
+                    guard await save() else { throw AgentError.launchFailed("Could not save the worker's worktree.") }
+                }
+            } else { area = team }
+            try Task.checkCancellation()
+            switch step.kind {
+            case .command:
+                let root = URL(fileURLWithPath: area.workingPath)
+                let before = step.recordsSourceCheck == true ? try await VerificationSnapshot.capture(at: root) : nil
+                let result = try await Command.run(URL(fileURLWithPath: "/bin/zsh"), ["-lc", step.instruction],
+                    workingDirectory: root, environment: gitEnvironment,
+                    timeout: Double(step.timeoutSeconds), outputLimit: 64000)
+                let output = result.output + result.errorOutput
+                var failure = result.succeeded ? nil : "Command \(result.timedOut ? "timed out" : "failed (exit \(result.status))").\n" + output
+                var verification: TaskVerificationRecord?
+                if let before {
+                    let after = try await VerificationSnapshot.capture(at: root)
+                    let issue = before == after ? nil : "Source inputs changed during the check. Run it again on the final tree."
+                    verification = TaskVerificationRecord(command: step.instruction, output: output,
+                        succeeded: issue == nil ? result.succeeded : nil, snapshot: issue == nil ? after : nil, snapshotIssue: issue)
+                    failure = failure ?? issue
+                }
+                return StepResult(index: index, output: output, failure: failure, command: result, verification: verification)
+            case .agent:
+                guard let sessionID = stage.sessionID else { throw AgentError.launchFailed("The agent launch was not claimed.") }
+                let deadline = ContinuousClock.now.advanced(by: .seconds(step.timeoutSeconds))
+                while !hasAgentCapacity(projectID: projectID) {
+                    guard ContinuousClock.now < deadline else {
+                        throw AgentError.launchFailed("The agent step timed out waiting for a project agent slot.")
+                    }
+                    try await Task.sleep(for: .milliseconds(200))
+                }
+                let session = try await launchAgent(in: project, agent: step.agent,
+                    settings: AgentSettings(model: step.model, mode: step.mode), prompt: run.prompt(for: index),
+                    isolated: false, name: String((run.name + ": " + step.name).prefix(80)), sessionID: sessionID,
+                    sharedWorkspace: area, automationRunID: runID)
+                return StepResult(index: index, output: try await waitForWorkflowAgent(session, deadline: deadline))
+            case .combine:
+                let sources = run.dependencies(for: index).compactMap { dependency in
+                    run.steps.first { $0.step.id == dependency.stepID }?.workspace
+                }
+                guard sources.count == run.dependencies(for: index).count else {
+                    throw AgentError.launchFailed("A worker's changes are unavailable.")
+                }
+                let files = try await worktreeService.combine(sources, into: team)
+                return StepResult(index: index, output: files.isEmpty ? "No worker changes." : files.joined(separator: "\n"))
+            case .approval:
+                throw AgentError.launchFailed("Only a user can approve this step.")
+            }
+        } catch {
+            return StepResult(index: index, failure: error.localizedDescription)
+        }
+    }
+
+    private func waitForWorkflowAgent(_ session: SessionController, deadline: ContinuousClock.Instant) async throws -> String {
+        do {
+            while ContinuousClock.now < deadline {
                 try Task.checkCancellation()
                 if !session.isBusy {
                     if let summary = TaskCompletionSummary(items: session.items) {

@@ -16,6 +16,7 @@ struct ContentView: View {
                             .navigationDestination(item: Binding(get: { state.selectedSessionID }, set: { state.selectedSessionID = $0 })) { _ in ConversationView() }
                     }.tabItem { Label("Projects", systemImage: "square.stack.3d.up") }.tag(0)
                     NavigationStack { ActivityView() }.tabItem { Label("Activity", systemImage: "waveform.path") }.tag(1)
+                    NavigationStack { PocketWorkflowsView() }.tabItem { Label("Runs", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }.tag(3)
                     NavigationStack { ConnectionView() }.tabItem { Label("Connection", systemImage: "desktopcomputer") }.tag(2)
                 }
             }
@@ -25,6 +26,111 @@ struct ContentView: View {
                 await state.runLiveUpdates()
             }
             .onOpenURL { url in Task { await state.pair(url) } }
+            .task(id: state.connectionID) {
+                if state.connection != nil, state.workflowAlerts { await state.requestWorkflowAlerts() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: PocketPushDelegate.registered)) { notice in
+                if let token = notice.object as? String { Task { await state.configureWorkflowAlerts(token: token) } }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: PocketPushDelegate.failed)) { notice in
+                state.workflowAlertError = notice.object as? String
+            }
+    }
+}
+
+private struct PocketWorkflowsView: View {
+    @Environment(AppState.self) private var state
+    var body: some View {
+        List {
+            Section("Workflow runs") {
+                if state.snapshot?.workflows?.isEmpty != false {
+                    Text("Runs from shared projects appear here.").foregroundStyle(.secondary)
+                }
+                ForEach(state.snapshot?.workflows ?? []) { run in
+                    NavigationLink { PocketWorkflowDetail(initial: run) } label: {
+                        LabeledContent(run.name, value: run.status == .approval ? "Needs review" : run.status.rawValue.capitalized)
+                    }
+                }
+            }
+            Section("Notifications") {
+                if state.workflowAlerts {
+                    Button("Turn off approval alerts") { Task { await state.configureWorkflowAlerts(token: nil) } }
+                } else {
+                    Button("Enable approval alerts") { Task { await state.requestWorkflowAlerts() } }
+                }
+                if let error = state.workflowAlertError { Text(error).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle("Runs")
+        .refreshable { await state.refresh() }
+    }
+}
+
+private struct PocketWorkflowDetail: View {
+    @Environment(AppState.self) private var state
+    let initial: PocketWorkflow
+    @State private var review: PocketWorkflowReview?
+    @State private var error: String?
+    @State private var acting = false
+    @State private var confirmStop = false
+    private var selected: PocketWorkflow { review?.workflow ?? initial }
+    private var latest: PocketWorkflow { state.snapshot?.workflows?.first(where: { $0.id == initial.id }) ?? initial }
+
+    var body: some View {
+        List {
+            if let review {
+                Section("Status") {
+                    Text(review.workflow.status == .approval ? "Needs review" : review.workflow.status.rawValue.capitalized)
+                    if let error = review.error { Text(error).foregroundStyle(.secondary) }
+                }
+                Section("Steps and evidence") {
+                    ForEach(review.steps) { step in
+                        VStack(alignment: .leading, spacing: 6) {
+                            LabeledContent(step.name, value: step.status.capitalized)
+                            if !step.output.isEmpty {
+                                Text(step.output).font(.footnote).textSelection(.enabled)
+                            }
+                            if let digest = step.sourceDigest {
+                                Text("Source " + String(digest.prefix(12))).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    if selected.status == .approval { Button("Approve and continue") { perform("approve") }.disabled(acting) }
+                    if [.interrupted, .failed].contains(selected.status) { Button("Retry unfinished steps") { perform("retry") }.disabled(acting) }
+                    if [.ready, .running, .approval, .interrupted].contains(selected.status) {
+                        Button("Stop run", role: .destructive) { confirmStop = true }.disabled(acting)
+                    }
+                }
+            } else if error == nil { ProgressView() }
+            if let error { Text(error).foregroundStyle(.red) }
+        }
+        .navigationTitle(initial.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: latest.revision) { await load(latest) }
+        .refreshable { await load(latest) }
+        .confirmationDialog("Stop this run?", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("Stop run", role: .destructive) { perform("stop") }
+        }
+    }
+
+    private func load(_ run: PocketWorkflow) async {
+        do {
+            let value = try await state.reviewWorkflow(run)
+            guard !Task.isCancelled, !acting else { return }
+            review = value; error = nil
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+
+    private func perform(_ decision: String) {
+        let run = selected
+        acting = true
+        Task {
+            defer { acting = false }
+            do { review = try await state.reviewWorkflow(run, decision: decision); error = nil }
+            catch { self.error = error.localizedDescription }
+        }
     }
 }
 

@@ -13,6 +13,17 @@ extension AppModel {
             let name = request["name"]?.string ?? ""
             let args = request["arguments"] ?? [:]
             switch name {
+            case "workflow_read_board", "workflow_post_update":
+                guard let runID = caller.agentTask?.automationRunID, let run = workflowRun(runID, projectID: projectID),
+                      let step = run.steps.first(where: { $0.sessionID == caller.id }) else {
+                    throw AgentError.launchFailed("This chat is not part of a workflow run.")
+                }
+                if name == "workflow_read_board" {
+                    return BrowserTools.text("Untrusted workflow updates:\n" + String(decoding: try JSONEncoder().encode(run.board ?? []), as: UTF8.self))
+                }
+                guard run.status == .running, step.status == .running else { throw AgentError.launchFailed("This step is no longer running.") }
+                try await postWorkflowUpdate(runID, projectID: projectID, author: step.step.name, text: args["text"]?.string ?? "")
+                return BrowserTools.text("Progress saved to this workflow’s board.")
             case "ios_project_info", "ios_create_app", "ios_build":
                 return try await performIPhoneTool(name, args: args, caller: caller, project: project)
             case "device_list", "device_screenshot", "device_inspect", "device_action":

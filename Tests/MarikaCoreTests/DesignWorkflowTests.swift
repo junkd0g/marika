@@ -153,10 +153,16 @@ struct DesignWorkflowTests {
         var workspace = Workspace(projects: [project])
         var draft = try DesignTicketDraft(projectID: project.id, document: project.design!, selection: [id])
         draft.title = "Implement token validation"; draft.acceptance = "Reject expired tokens.\nAccept valid tokens."
+        draft.previewAddress = "http://127.0.0.1:8000/checkout"
+        draft.checkpointSelector = "#status"
         let ticket = try workspace.createTicket(from: draft)
         #expect(ticket.title == draft.title && ticket.status == .todo && ticket.work == nil)
         #expect(ticket.body.contains("- [ ] Reject expired tokens."))
         #expect(ticket.designSource?.elementIDs == [id])
+        let visual = try #require(workspace.projects[0].qa?.cases.first)
+        #expect(visual.ticketID == ticket.id && visual.designIDs == [id])
+        #expect(visual.steps.compactMap(\.automation?.kind) == [.navigate, .assertVisible])
+        #expect(visual.steps.last?.automation?.selector == "#status" && !visual.approved)
         let context = try TicketWorkContext(ticket: ticket, notes: [], design: project.design)
         #expect(context.prompt.contains("Validate the token") && context.prompt.contains("Sources/API.swift"))
         project.design!.update([id]) { $0.description = "Use the refreshed token policy." }

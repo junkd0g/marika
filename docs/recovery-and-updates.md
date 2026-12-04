@@ -33,6 +33,14 @@ need to be assessed against their recorded evidence.
 
 ## Version information and updates
 
+**QA → Release → Release Center** checks the current Git commit and its GitHub Actions jobs.
+Use a clean checkout and the workflow that publishes the `verified-macos-app` artifact and
+contains passing **Signed package checks** and **Release readiness** jobs. Enter a version tag
+that matches the packaged app and review the saved release notes. Set the version in the
+candidate commit before CI builds the archive. **Prepare GitHub draft** checks the archive’s
+source metadata, attaches its checksum, and saves the draft details in Marika. After you confirm
+**Publish preview…**, Marika checks the target, notes, version tag and both asset hashes again.
+
 **Marika → About Marika** identifies the running copy using its version, build channel,
 build date, source revision, and location. Use **Reveal in Finder** to find that copy or
 **Copy Build Info** when reporting a problem. Packaged builds include a source revision when
