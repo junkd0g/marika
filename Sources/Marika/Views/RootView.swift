@@ -217,20 +217,20 @@ private struct ProjectWorkspaceView: View {
             .workspaceInset()
         }
         .background(Theme.chrome)
-        .inspector(isPresented: $inspectorPresented) {
+        .inspector(isPresented: Binding(
+            get: { inspectorPresented },
+            set: { presented in
+                guard inspectorPresented != presented else { return }
+                inspectorPresented = presented
+                if inspectorEligible { model.showsInspector = presented }
+            }
+        )) {
             if let session = model.controllers[meta.id] {
                 ChangesInspector(session: session, project: project)
                     .inspectorColumnWidth(min: 260, ideal: 360, max: 620)
             }
         }
         .onChange(of: shouldPresentInspector, initial: true) { _, presented in inspectorPresented = presented }
-        .onChange(of: inspectorPresented) { _, presented in
-            if inspectorEligible {
-                if model.showsInspector != presented { model.showsInspector = presented }
-            } else if presented {
-                inspectorPresented = false
-            }
-        }
     }
 
     private var arrangement: ProjectLayout {

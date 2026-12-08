@@ -4,6 +4,7 @@ import MarikaCore
 import SwiftUI
 
 struct PocketSettingsView: View {
+    private static let qrContext = CIContext(options: [.useSoftwareRenderer: true])
     @Environment(AppModel.self) private var model
     @State private var relayAddress = ""
     @State private var relayKey = ""
@@ -79,7 +80,7 @@ struct PocketSettingsView: View {
     }
     private func qrCode(_ value: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator(); filter.message = Data(value.utf8); filter.correctionLevel = "M"
-        guard let output = filter.outputImage, let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        guard let output = filter.outputImage, let cg = Self.qrContext.createCGImage(output, from: output.extent) else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 }
