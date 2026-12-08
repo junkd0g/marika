@@ -146,7 +146,7 @@ private struct ProjectWorkspaceView: View {
     let project: Project
 
     @State private var dragStart: Double?
-    @State private var dropEdge: ProjectSplitEdge?
+    @State private var tabDrop = WorkspaceTabDrop()
     @State private var inspectorPresented = false
 
     private var selectedTab: AppModel.ProjectTab { model.projectTabs[project.id] ?? .conversation }
@@ -206,11 +206,10 @@ private struct ProjectWorkspaceView: View {
                     if arrangement.secondary != nil {
                         splitDivider(in: geometry.size)
                     }
-                    if let dropEdge { WorkspaceSplitPreview(edge: dropEdge) }
+                    if let edge = tabDrop.edge { WorkspaceSplitPreview(edge: edge) }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading).clipped()
-                .onDrop(of: [.marikaWorkspaceTab], delegate: WorkspaceTabDrop(projectID: project.id, size: geometry.size,
-                    edge: $dropEdge, split: model.splitProjectTab))
+                .background(WorkspaceTabDropArea(drop: tabDrop))
             }
             #if DEBUG
                 .background(DebugViewMarker(name: "workspace-content"))
@@ -280,7 +279,7 @@ private struct ProjectWorkspaceView: View {
     }
 
     private var projectHeader: some View {
-        WorkspaceHeader(project: project, selection: selectedTab,
+        WorkspaceHeader(project: project, selection: selectedTab, tabDrop: tabDrop,
             activeAgents: model.sessions(in: project).filter { model.controllers[$0.id]?.isBusy == true }.count,
             select: model.switchPanel, launchAgent: { model.showAgents(for: project, launch: true) })
     }

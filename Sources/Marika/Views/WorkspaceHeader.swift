@@ -6,6 +6,7 @@ struct WorkspaceHeader: View {
     @Environment(AppModel.self) private var model
     let project: Project
     let selection: AppModel.ProjectTab
+    let tabDrop: WorkspaceTabDrop
     var activeAgents: Int
     var select: (AppModel.ProjectTab) -> Void
     var launchAgent: () -> Void
@@ -180,7 +181,12 @@ struct WorkspaceHeader: View {
         }
         .buttonStyle(.plain)
         .background(MiddleClickTarget { select(tab) })
-        .onDrag { WorkspaceTabDrag(projectID: project.id, panel: tab).itemProvider() }
+        .overlay {
+            WorkspaceTabInteraction(drop: tabDrop, canSplit: openTabs.count > 1, select: { select(tab) }) { edge in
+                model.splitProjectTab(WorkspaceTabDrag(projectID: project.id, panel: tab), at: edge)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
         .help(help)
         .accessibilityLabel("\(title) tab")
         .accessibilityAddTraits(traits)
