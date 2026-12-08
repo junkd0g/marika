@@ -82,6 +82,11 @@ extension AppModel {
     }
 
     func resumeWorkflow(_ id: UUID, projectID: UUID, approve: Bool) async throws {
+        if let status = workflowRun(id, projectID: projectID)?.status {
+            let canResume = approve ? status == .approval : [.failed, .interrupted].contains(status)
+            // The status becomes visible before the task finishes saving or sending notifications.
+            if canResume { await workflowTasks[id]?.value }
+        }
         guard workflowTasks[id] == nil, let previous = workflowRun(id, projectID: projectID) else { throw AgentError.launchFailed("This run is already working.") }
         var run = previous
         if approve { try run.approve() } else { try run.retry() }

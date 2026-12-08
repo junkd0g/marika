@@ -508,6 +508,8 @@
         }
 
         private static func testWorkspaceTabDrags(_ model: AppModel, project: Project, window: NSWindow) async throws {
+            let previous = model.layout(for: project.id)
+            model.closeOtherProjectTabs(keeping: .browser)
             model.switchPanel(.containers)
             model.switchPanel(.browser)
             try await pause(0.3)
@@ -523,9 +525,8 @@
             }
             try await dragWorkspaceTab(.containers, to: CGPoint(x: 0.5, y: 0.5), preview: nil, window: window)
             guard model.layout(for: project.id) == layout else { throw DriverError("Dropping in the center moved the tab") }
-            model.setSplit(nil)
-            model.switchPanel(.browser)
-            model.closeProjectTab(.containers)
+            model.updateLayout(previous, for: project.id)
+            model.selectProjectTab(previous.panel)
             log("Native pointer drags split Containers and Chat, with a neutral center")
         }
 
@@ -535,6 +536,8 @@
                   let tab = marker(in: root, named: "workspace-tab-" + panel.rawValue.lowercased()) else {
                 throw DriverError("Could not find the workspace and \(panel.title) tab for dragging")
             }
+            tab.scrollToVisible(tab.bounds)
+            try await pause(0.15)
             let start = tab.convert(NSPoint(x: tab.bounds.width * 0.36, y: tab.bounds.midY), to: nil)
             let area = workspace.convert(workspace.bounds, to: nil)
             let end = NSPoint(x: area.minX + area.width * position.x, y: area.minY + area.height * position.y)
