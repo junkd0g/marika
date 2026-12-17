@@ -16,7 +16,7 @@ struct SidebarView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let reserved: CGFloat = model.rateLimits.isEmpty ? 619 : 645
+            let reserved: CGFloat = model.rateLimits.isEmpty ? 651 : 677
             sidebar(spaceRows: max(1, min(4, Int((geometry.size.height - reserved) / 53))), compact: geometry.size.height < 730)
         }
     }
@@ -131,7 +131,7 @@ struct SidebarView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { space in
-            Text("Its projects, notes and tickets will move to “\(model.workspace.spaces.first(where: { $0.id != space.id })?.name ?? "another space")”. Your files and conversations are kept.")
+            Text("Its projects, notes, tickets and pinned files will move to “\(model.workspace.spaces.first(where: { $0.id != space.id })?.name ?? "another space")”. Your files and conversations are kept.")
         }
     }
 
@@ -152,6 +152,8 @@ struct SidebarView: View {
             projectShortcut("API Client", symbol: "network", panel: .api, marker: "api", help: "Open the project's API requests (⌘7)", compact: compact)
         case .usage:
             spaceSection("Usage", symbol: "chart.bar.xaxis", section: .usage, count: 0, compact: compact)
+        case .pinnedContext:
+            SpacePinnedContextButton(space: model.selectedSpace, compact: compact)
         }
     }
 

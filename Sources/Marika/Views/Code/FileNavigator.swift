@@ -34,6 +34,7 @@ enum FileVisuals {
 struct FileNavigator: View {
     @Bindable var editor: CodeWorkspace
     var isActive = true
+    var pinFile: (@MainActor (String) -> Void)?
     @State private var matches: [String] = []
     @FocusState private var listFocused: Bool
 
@@ -150,7 +151,10 @@ struct FileNavigator: View {
             .padding(.vertical, 2).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu { trashAction(path) }
+        .contextMenu {
+            pinAction(path)
+            trashAction(path)
+        }
     }
 
     private func treeRow(_ row: CodeWorkspace.NavigatorEntry) -> some View {
@@ -161,7 +165,14 @@ struct FileNavigator: View {
             treeRowLabel(row)
         }
         .buttonStyle(.plain).help(row.id)
-        .contextMenu { trashAction(row.id) }
+        .contextMenu {
+            if !row.entry.isDirectory { pinAction(row.id) }
+            trashAction(row.id)
+        }
+    }
+
+    @ViewBuilder private func pinAction(_ path: String) -> some View {
+        if let pinFile { Button("Pin to Space", systemImage: "pin") { pinFile(path) } }
     }
 
     private func trashAction(_ path: String) -> some View {

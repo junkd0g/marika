@@ -81,7 +81,7 @@ struct ConversationView: View {
                                             .accessibilityIdentifier("outgoing-message")
                                     } else { MessageView(message: message) }
                                 case .reply(_, let messages, let live):
-                                    PocketReplyCard(chat: conversation.chat, messages: messages, live: live)
+                                    PocketReplyView(chat: conversation.chat, messages: messages, live: live)
                                 }
                             }
                             if !state.isWorking && conversation.messages.isEmpty && state.visibleOutgoing == nil {
@@ -322,7 +322,7 @@ private enum PocketTranscriptRow: Identifiable {
     }
 }
 
-private struct PocketReplyCard: View {
+private struct PocketReplyView: View {
     @Environment(AppState.self) private var state
     let chat: PocketChat
     let messages: [PocketMessage]
@@ -338,7 +338,7 @@ private struct PocketReplyCard: View {
 
     var body: some View {
         let tools = messages.filter { $0.role == "tool" }
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
                 HStack { provider; Spacer(minLength: 8); if live { progress } }
                 VStack(alignment: .leading, spacing: 6) { provider; if live { progress } }
@@ -357,20 +357,16 @@ private struct PocketReplyCard: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary) }
     }
 
     private var provider: some View {
-        Label(chat.provider, systemImage: "sparkles").font(.caption.weight(.semibold))
+        Text(chat.provider).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
     }
 
     private var progress: some View {
         Label(status, systemImage: chat.phase == "waitingForUser" ? "hand.raised" : "circle.fill")
             .font(.caption).foregroundStyle(chat.phase == "waitingForUser" ? Color.orange : pocketTint)
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(.quaternary, in: Capsule())
             .accessibilityIdentifier("live-reply-status")
     }
 }

@@ -112,7 +112,7 @@ struct TranscriptView: View {
                         case .message(let item):
                             MessageRow(item: item, session: session, createdTickets: createdTickets[item.id] ?? [])
                         case .reply(_, let items, let isLive):
-                            ReplyCard(items: items, children: children, session: session, isLive: isLive)
+                            AgentReplyView(items: items, children: children, session: session, isLive: isLive)
                         }
                     }
                     .background {
@@ -218,7 +218,7 @@ struct TranscriptView: View {
     }
 }
 
-private struct ReplyCard: View {
+private struct AgentReplyView: View {
     let items: [TranscriptItem]
     let children: [String: [TranscriptItem]]
     let session: SessionController
@@ -231,12 +231,11 @@ private struct ReplyCard: View {
             default: false
             }
         }
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(Theme.action)
-                    .frame(width: 25, height: 25)
-                    .background(Theme.action.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
-                Text(session.meta.agent.shortName).font(.system(size: 12, weight: .semibold))
+                Text(session.meta.agent.shortName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 if isLive {
                     WorkingIndicator(session: session, writing: items.last.map {
@@ -254,9 +253,7 @@ private struct ReplyCard: View {
                 ActivityGroup(items: activity, children: children, projectID: session.meta.projectID, isLive: isLive)
             }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline) }
     }
 }
 
@@ -478,8 +475,6 @@ private struct WorkingIndicator: View {
             }
             .font(.system(size: 12))
             .foregroundStyle(session.phase == .waitingForUser ? Theme.attention : Theme.action)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background((session.phase == .waitingForUser ? Theme.attention : Theme.action).opacity(0.10), in: Capsule())
         }
     }
 }

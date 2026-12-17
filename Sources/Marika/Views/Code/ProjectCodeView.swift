@@ -5,6 +5,7 @@ import SwiftUI
 struct ProjectCodeView: View {
     @Environment(AppModel.self) private var model
     @Bindable var editor: CodeWorkspace
+    let projectID: UUID
     var changeCount: Int
     var isVisible: Bool
     var isCompact = false
@@ -47,10 +48,10 @@ struct ProjectCodeView: View {
         }
     }
 
-    private var editorBody: some View {
+    private var editorLayout: some View {
         HStack(spacing: 0) {
             if editor.showsNavigator && !isCompact {
-                FileNavigator(editor: editor, isActive: isVisible && agentReview == nil).frame(width: editor.navigatorWidth)
+                navigator.frame(width: editor.navigatorWidth)
                 Rectangle().fill(Theme.hairline).frame(width: 1)
                     .overlay {
                         Color.clear.frame(width: 7).contentShape(Rectangle())
@@ -125,6 +126,16 @@ struct ProjectCodeView: View {
             }
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var navigator: FileNavigator {
+        let active = isVisible && agentReview == nil
+        guard supportsPins else { return FileNavigator(editor: editor, isActive: active) }
+        return FileNavigator(editor: editor, isActive: active, pinFile: { path in self.pinFile(path) })
+    }
+
+    private var editorBody: some View {
+        editorLayout
         .background(Theme.canvas)
         .sheet(isPresented: $editor.showsQuickOpen, onDismiss: { editor.focusEditor() }) {
             QuickOpenView(editor: editor)
@@ -351,6 +362,16 @@ struct ProjectCodeView: View {
         else { ide.perform(action) }
     }
 
+    private var supportsPins: Bool {
+        if let project = model.project(id: projectID) { return project.runtime == nil }
+        return false
+    }
+
+    private func pinFile(_ path: String) {
+        do { try model.pinFile(path, root: editor.root, projectID: projectID) }
+        catch { NSAlert(error: error).runModal() }
+    }
+
     private func fileTab(_ document: CodeDocument) -> some View {
         HStack(spacing: 5) {
             Button { editor.selectDocument(document.id) } label: {
@@ -378,6 +399,9 @@ struct ProjectCodeView: View {
                     in: RoundedRectangle(cornerRadius: 5))
         .onHover { hoveredTab = $0 ? document.id : nil }
         .contextMenu {
+            if supportsPins && document.isEditable {
+                Button("Pin to Space", systemImage: "pin") { pinFile(document.path) }
+            }
             if document.isEditable, ide != nil {
                 EditorCommands { action in editor.selectDocument(document.id); performEditorAction(action) }
                 Divider()

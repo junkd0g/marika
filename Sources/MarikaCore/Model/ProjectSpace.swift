@@ -9,7 +9,7 @@ public enum ProjectSpaceColor: String, CaseIterable, Codable, Sendable {
 }
 
 public enum SpaceSidebarShortcut: String, CaseIterable, Codable, Sendable {
-    case attention, notes, tickets, design, containers, api, usage
+    case attention, notes, tickets, design, containers, api, usage, pinnedContext
 }
 
 public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
@@ -24,6 +24,7 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
     public var lastProjectID: UUID?
     public var notes: [SpaceNote]
     public var tickets: [SpaceTicket]
+    public var pinnedFiles: [SpaceFilePin]
     public var ticketPrefix: String
     public var nextTicketNumber: Int
     public var section: SpaceSection
@@ -33,7 +34,7 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
                 symbol: String = "square.grid.2x2.fill", lastProjectID: UUID? = nil,
                 notes: [SpaceNote] = [], tickets: [SpaceTicket] = [], ticketPrefix: String? = nil,
                 nextTicketNumber: Int = 1, section: SpaceSection = .projects,
-                sidebarShortcuts: [SpaceSidebarShortcut] = []) {
+                sidebarShortcuts: [SpaceSidebarShortcut] = [], pinnedFiles: [SpaceFilePin] = []) {
         self.id = id
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         self.name = trimmed.isEmpty ? "Untitled space" : trimmed
@@ -41,6 +42,7 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
         self.symbol = Self.symbols.contains(symbol) ? symbol : Self.symbols[0]
         self.lastProjectID = lastProjectID
         self.notes = notes; self.tickets = tickets; self.section = section
+        self.pinnedFiles = pinnedFiles
         var seen = Set<SpaceSidebarShortcut>()
         self.sidebarShortcuts = (sidebarShortcuts + SpaceSidebarShortcut.allCases).filter { seen.insert($0).inserted }
         let derived = String(self.name.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(6))
@@ -63,7 +65,8 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
                   nextTicketNumber: try values.decodeIfPresent(Int.self, forKey: .nextTicketNumber) ?? 1,
                   section: try values.decodeIfPresent(SpaceSection.self, forKey: .section) ?? .projects,
                   sidebarShortcuts: (try values.decodeIfPresent([String].self, forKey: .sidebarShortcuts) ?? [])
-                      .compactMap(SpaceSidebarShortcut.init(rawValue:)))
+                      .compactMap(SpaceSidebarShortcut.init(rawValue:)),
+                  pinnedFiles: try values.decodeIfPresent([SpaceFilePin].self, forKey: .pinnedFiles) ?? [])
     }
 
     public mutating func moveSidebarShortcut(_ shortcut: SpaceSidebarShortcut, to target: SpaceSidebarShortcut) {
@@ -106,6 +109,8 @@ extension Workspace {
             projects[index].spaceID = fallback
         }
         for index in spaces.indices {
+            let projectIDs = Set(projects(in: spaces[index].id).map(\.id))
+            spaces[index].pinnedFiles.removeAll { !projectIDs.contains($0.projectID) }
             if let last = spaces[index].lastProjectID,
                !projects.contains(where: { $0.id == last && $0.spaceID == spaces[index].id }) {
                 spaces[index].lastProjectID = nil
@@ -163,11 +168,16 @@ extension Workspace {
               let index = projects.firstIndex(where: { $0.id == id }), projects[index].spaceID != spaceID else { return false }
         let old = projects[index].spaceID
         projects[index].spaceID = spaceID
-        if let source = spaces.firstIndex(where: { $0.id == old }), spaces[source].lastProjectID == id {
-            spaces[source].lastProjectID = projects(in: spaces[source].id).first?.id
-        }
-        if let destination = spaces.firstIndex(where: { $0.id == spaceID }), spaces[destination].lastProjectID == nil {
-            spaces[destination].lastProjectID = id
+        if let destination = spaces.firstIndex(where: { $0.id == spaceID }) {
+            if let source = spaces.firstIndex(where: { $0.id == old }) {
+                let pins = spaces[source].pinnedFiles.filter { $0.projectID == id }
+                spaces[source].pinnedFiles.removeAll { $0.projectID == id }
+                spaces[destination].pinnedFiles += pins
+                if spaces[source].lastProjectID == id {
+                    spaces[source].lastProjectID = projects(in: spaces[source].id).first?.id
+                }
+            }
+            if spaces[destination].lastProjectID == nil { spaces[destination].lastProjectID = id }
         }
         if selectedProjectID == id { selectedProjectID = preferredProject(in: selectedSpace.id)?.id }
         normalizeSpaceContent()
@@ -182,6 +192,7 @@ extension Workspace {
         if let source = spaces.first(where: { $0.id == id }), let target = spaces.firstIndex(where: { $0.id == destinationID }) {
             spaces[target].notes += source.notes
             spaces[target].tickets += source.tickets
+            spaces[target].pinnedFiles += source.pinnedFiles
         }
         for index in projects.indices where projects[index].spaceID == id { projects[index].spaceID = destinationID }
         spaces.removeAll { $0.id == id }

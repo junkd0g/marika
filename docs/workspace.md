@@ -29,6 +29,16 @@ agents keep working when you switch, with activity dots beside their spaces.
 Drag a shortcut by its handle to reorder it in the current space. Its context menu also offers
 **Move Up** and **Move Down**. Each space keeps its own order.
 
+### Pinned Context
+
+Right-click a local project file in Code and choose **Pin to Space**. Open **Pinned Context**
+in the Space sidebar to open the file, add a note, or unpin it. Agents in local chats can look up
+pins in their Space and read the current file when relevant. **Use in This Chat** adds a UTF-8
+excerpt to your draft for review before sending. Pins follow their project if you move it to
+another Space.
+
+### Multiple windows
+
 Choose **File → New Window** (**⌘N**) to open another Marika window at your current location.
 To start in a particular Space, right-click it in the sidebar and choose **Open Space in New Window**.
 Drag the new window to your other display. Each window can show its own Space, project,

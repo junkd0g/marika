@@ -13,6 +13,7 @@ enum DebugToolRoutingChecks {
         let fixture = Fixture(model: model, caller: caller, project: project)
         try await fixture.authorization(other: other)
         try await fixture.knowledge()
+        try await fixture.pinnedContext(other: other)
         try await fixture.publishers()
         try await fixture.childAgents()
     }
@@ -47,6 +48,29 @@ enum DebugToolRoutingChecks {
                 let result = await call(name)
                 try expect(result["isError"]?.bool == true && result["content"]?[0]?["text"]?.string?.contains(message) == true, "wrong rejection for \(name)")
             }
+        }
+
+        func pinnedContext(other: Project) async throws {
+            try model.pinFile("README.md", root: other.url, projectID: other.id)
+            try model.pinFile("README.md", root: other.url, projectID: other.id)
+            let listed = try await success("space_pinned_context")
+            let files = try JSONValue(parsing: Data(listed.utf8))["files"]?.array ?? []
+            guard files.count == 1, let id = files.first?["id"]?.string,
+                  let pin = model.selectedSpace.pinnedFiles.first else { throw DesignToolError("Missing pinned context") }
+            let args: JSONValue = ["id": .string(id)]
+            let updated = "# Updated pinned file"
+            try Data(updated.utf8).write(to: other.url.appendingPathComponent("README.md"))
+            let read = try await success("space_pinned_context", args)
+            try expect(try JSONValue(parsing: Data(read.utf8))["content"]?.string == updated, "pin did not return current file contents")
+            try await model.usePinnedFileInChat(pin)
+            try expect(model.controllers[caller.id]?.draft.contains(updated) == true, "pin was not added to the chat draft")
+            let destination = ProjectSpace(name: "Other Space")
+            model.editSpaceContent { workspace in
+                workspace.spaces.append(destination)
+                _ = workspace.moveProject(other.id, to: destination.id)
+            }
+            let removed = await call("space_pinned_context", args)
+            try expect(removed["isError"]?.bool == true, "a pin moved out of the Space was still readable")
         }
 
         func knowledge() async throws {

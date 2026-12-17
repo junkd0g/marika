@@ -1,4 +1,4 @@
-public let marikaCoreVersion = "0.3.1"
+public let marikaCoreVersion = "0.3.2"
 
 public let marikaReleaseNotes = """
 # What's new

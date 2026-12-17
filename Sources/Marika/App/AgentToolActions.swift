@@ -45,6 +45,7 @@ extension AppModel {
             case "project_publish_comparison": return try publishComparison(args, caller: caller, project: project)
             case "project_search_knowledge", "project_read_knowledge", "project_propose_knowledge":
                 return try await performKnowledgeTool(name, args: args, callerID: callerID, project: project)
+            case "space_pinned_context": return try await toolResult(pinnedContext(args, project: project, caller: caller))
             case "project_publish_deliverable": return try publishDeliverable(args, callerID: callerID, projectID: projectID)
             case "project_publish_research":
                 guard let id = args["researchID"]?.string.flatMap(UUID.init(uuidString:)) else { throw AgentError.launchFailed("Provide the assigned Research run ID.") }

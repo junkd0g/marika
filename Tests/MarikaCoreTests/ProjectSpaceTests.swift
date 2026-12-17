@@ -8,7 +8,8 @@ struct ProjectSpaceTests {
         let work = try JSONDecoder().decode(ProjectSpace.self, from: Data("""
             {"id":"\(UUID())","name":"Work","sidebarShortcuts":["design","unknown","design","tickets"]}
             """.utf8))
-        #expect(work.sidebarShortcuts == [.design, .tickets, .attention, .notes, .containers, .api, .usage])
+        #expect(work.sidebarShortcuts == [.design, .tickets, .attention, .notes, .containers, .api, .usage, .pinnedContext])
+        #expect(work.pinnedFiles.isEmpty)
         var workspace = Workspace(spaces: [.personal, work])
         #expect(workspace.selectedSpace.sidebarShortcuts == SpaceSidebarShortcut.allCases)
 
@@ -16,8 +17,51 @@ struct ProjectSpaceTests {
         workspace.moveSidebarShortcut(.design, to: .api, in: work.id)
         workspace.moveSidebarShortcut(.api, to: .api, in: ProjectSpace.personalID)
         let restored = try JSONDecoder().decode(Workspace.self, from: JSONEncoder().encode(workspace))
-        #expect(restored.spaces[0].sidebarShortcuts == [.api, .attention, .notes, .tickets, .design, .containers, .usage])
-        #expect(restored.spaces[1].sidebarShortcuts == [.tickets, .attention, .notes, .containers, .api, .design, .usage])
+        #expect(restored.spaces[0].sidebarShortcuts == [.api, .attention, .notes, .tickets, .design, .containers, .usage, .pinnedContext])
+        #expect(restored.spaces[1].sidebarShortcuts == [.tickets, .attention, .notes, .containers, .api, .design, .usage, .pinnedContext])
+    }
+
+    @Test func pinsPersistAndFollowTheirProject() throws {
+        var work = ProjectSpace(name: "Work")
+        var project = Project(path: "/first")
+        project.spaceID = work.id
+        let pin = SpaceFilePin(projectID: project.id, path: "doc.md", note: "Architecture")
+        work.pinnedFiles = [pin]
+        var workspace = Workspace(projects: [project], spaces: [.personal, work])
+        workspace = try JSONDecoder().decode(Workspace.self, from: JSONEncoder().encode(workspace))
+        #expect(workspace.spaces.last?.pinnedFiles == [pin])
+        let moved = workspace.moveProject(project.id, to: ProjectSpace.personalID)
+        #expect(moved)
+        #expect(workspace.spaces.first?.pinnedFiles == [pin])
+        #expect(workspace.spaces.last?.pinnedFiles.isEmpty == true)
+        let deleted = workspace.deleteSpace(ProjectSpace.personalID, movingProjectsTo: work.id)
+        #expect(deleted)
+        #expect(workspace.spaces.first?.pinnedFiles == [pin])
+        workspace.projects.removeAll()
+        workspace.normalizeSpaces()
+        #expect(workspace.spaces.first?.pinnedFiles.isEmpty == true)
+    }
+
+    @Test func pinsReadCurrentTextAndKeepExcerptsInsideTheProject() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = directory.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outside = directory.appendingPathComponent("outside.md")
+        try Data("Outside".utf8).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link.md"), withDestinationURL: outside)
+        let file = root.appendingPathComponent("doc.md")
+        let id = UUID()
+        let pin = SpaceFilePin(projectID: id, path: "doc.md")
+        try Data("Original".utf8).write(to: file)
+        #expect(try pin.excerpt(in: root).text == "Original")
+        let prefix = String(repeating: "a", count: 16_383)
+        try Data((prefix + "é").utf8).write(to: file)
+        let updated = try pin.excerpt(in: root)
+        #expect(updated.text == prefix)
+        #expect(updated.truncated)
+        #expect(throws: AgentError.self) { try SpaceFilePin(projectID: id, path: "../outside.md").excerpt(in: root) }
+        #expect(throws: AgentError.self) { try SpaceFilePin(projectID: id, path: "link.md").excerpt(in: root) }
     }
 
     @Test func olderWorkspacesKeepEveryProjectAndConversation() throws {

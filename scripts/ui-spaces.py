@@ -49,9 +49,9 @@ run('controls', [step('wait', seconds=1), step('appearance', dark=True),
 saved = json.loads((data / 'workspace.json').read_text())
 assert [space['name'] for space in saved['spaces']] == ['Personal', 'Studio'], saved['spaces']
 assert len(saved['projects']) == 2 and len(saved['sessions']) == 2
-personal_order = ['tickets', 'attention', 'notes', 'design', 'containers', 'api', 'usage']
+personal_order = ['tickets', 'attention', 'notes', 'design', 'containers', 'api', 'usage', 'pinnedContext']
 assert saved['spaces'][0]['sidebarShortcuts'] == personal_order, saved['spaces']
-assert saved['spaces'][1]['sidebarShortcuts'] == ['attention', 'notes', 'tickets', 'design', 'containers', 'api', 'usage'], saved['spaces']
+assert saved['spaces'][1]['sidebarShortcuts'] == ['attention', 'notes', 'tickets', 'design', 'containers', 'api', 'usage', 'pinnedContext'], saved['spaces']
 states = run('restart', [step('wait', seconds=1), step('spacesState'),
                          step('sidebarShortcutDrag', **{'from': 'notes', 'to': 'containers'}),
                          step('spaceSwitch', name='Personal'), step('spacesState'),
@@ -65,7 +65,7 @@ assert 'Keep this Work draft.' in states[1]['drafts'].values(), states
 assert states[2]['selectedSpace'] == 'Ideas' and states[2]['selectedProject'] == '', states
 saved = json.loads((data / 'workspace.json').read_text())
 assert saved['spaces'][0]['sidebarShortcuts'] == personal_order, saved['spaces']
-assert saved['spaces'][1]['sidebarShortcuts'] == ['attention', 'tickets', 'design', 'containers', 'notes', 'api', 'usage'], saved['spaces']
+assert saved['spaces'][1]['sidebarShortcuts'] == ['attention', 'tickets', 'design', 'containers', 'notes', 'api', 'usage', 'pinnedContext'], saved['spaces']
 new_project = root / 'NewApp'
 new_project.mkdir()
 shared_project = root / 'Studio'

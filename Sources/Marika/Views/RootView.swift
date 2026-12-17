@@ -175,7 +175,7 @@ private struct ProjectWorkspaceView: View {
                     place(ProjectChatView(project: project, selection: meta)
                         .environment(\.conversationIsVisible, visible(.conversation)), panel: .conversation, size: geometry.size)
                     if let editor = model.editors[project.id] {
-                        place(ProjectCodeView(editor: editor, changeCount: model.controllers[meta.id]?.changeCount ?? 0,
+                        place(ProjectCodeView(editor: editor, projectID: project.id, changeCount: model.controllers[meta.id]?.changeCount ?? 0,
                             isVisible: visible(.code), isCompact: bounds(.code, in: geometry.size).width < 550,
                             ide: model.ide(for: project, editor: editor)),
                             panel: .code, size: geometry.size)
