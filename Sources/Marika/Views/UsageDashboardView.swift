@@ -34,6 +34,9 @@ struct UsageDashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 header
+                AccountUsageView()
+                Divider()
+                Text("Usage history").font(.headline)
                 filters
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.attention)
@@ -72,7 +75,7 @@ struct UsageDashboardView: View {
                 Text("Understand your agent activity over time.").foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            Button { refresh = UUID() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            Button { refresh = UUID() } label: { Label("Refresh history", systemImage: "arrow.clockwise") }
                 .disabled(loading).accessibilityIdentifier("usage-refresh")
         }
     }

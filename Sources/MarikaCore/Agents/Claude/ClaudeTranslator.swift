@@ -324,13 +324,15 @@ struct ClaudeTranslator {
                     resetsAt: window["resetsAt"]?.double.map(Date.init(timeIntervalSince1970:))))
         }
         windows.sort { $0.utilization > $1.utilization }
+        let rejected = info["status"]?.string == "rejected"
+        guard !windows.isEmpty || rejected else { return [] }
         let snapshot = RateLimitSnapshot(
-            agent: .claude, windows: windows, isExhausted: info["status"]?.string == "rejected",
+            agent: .claude, windows: windows, isExhausted: rejected,
             resetsAt: info["resetsAt"]?.double.map(Date.init(timeIntervalSince1970:)))
         return [.rateLimit(snapshot)]
     }
 
-    private static func windowLabel(_ key: String) -> String {
+    static func windowLabel(_ key: String) -> String {
         switch key {
         case "five_hour": "5-hour limit"
         case "seven_day": "Weekly limit"

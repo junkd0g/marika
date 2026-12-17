@@ -460,7 +460,7 @@ public final class SessionController: Identifiable {
         case .contextUsage(let usage):
             context = usage
         case .rateLimit(let snapshot):
-            onRateLimit?(snapshot)
+            if !disconnectsWhenIdle { onRateLimit?(snapshot) }
         case .capabilities(let capabilities):
             onCapabilities?(meta.agent, capabilities)
         case .filesChanged:

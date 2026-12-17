@@ -32,6 +32,9 @@ final class AppModel {
         get { shared.rateLimits }
         set { shared.rateLimits = newValue }
     }
+    var signedInUsageProviders: [AgentKind] {
+        AgentKind.availableProviders.filter { statuses[$0]?.readiness == .ready }
+    }
     var isReady: Bool {
         get { shared.isReady }
         set { shared.isReady = newValue }
@@ -565,43 +568,63 @@ final class AppModel {
 
     private func refresh(_ agent: AgentKind) async {
         defer { signIns[agent]?.update(status: statuses[agent] ?? AgentStatus()) }
+        let observedAt = Date()
         let environment = environment(for: agent)
         guard let executable = locate(agent, in: environment) else {
-            statuses[agent] = AgentStatus(readiness: .notInstalled)
+            let missing = AgentStatus(readiness: .notInstalled)
+            noteAccount(missing, for: agent)
+            statuses[agent] = missing
             return
         }
         switch agent {
         case .claude:
-            async let status = ClaudeCLI.status(executable: executable, environment: environment)
-            async let found = ClaudeCLI.capabilities(executable: executable, environment: environment)
-            var resolved = await status
-            let reported = await found
-            resolved.version = reported?.version
+            let billing = workspace.preferences.claudeBilling
+            var resolved = await ClaudeCLI.status(executable: executable, environment: environment)
+            let probe = await ClaudeCLI.probe(executable: executable, environment: environment,
+                                              includeUsage: resolved.readiness == .ready && billing == .subscription)
+            guard workspace.preferences.claudeBilling == billing else { return }
+            resolved.version = probe.capabilities?.version
             noteAccount(resolved, for: .claude)
             statuses[.claude] = resolved
-            if let reported { capabilities[.claude] = reported }
+            if let reported = probe.capabilities { capabilities[.claude] = reported }
+            if let limits = probe.rateLimit { recordRateLimit(limits, observedAt: observedAt) }
         case .codex:
             let probe = await CodexCLI.probe(executable: executable, environment: environment)
             noteAccount(probe.status, for: .codex)
             statuses[.codex] = probe.status
             if let reported = probe.capabilities { capabilities[.codex] = reported }
-            if let usage = probe.rateLimit { rateLimits[.codex] = usage }
+            if let usage = probe.rateLimit { recordRateLimit(usage, observedAt: observedAt) }
         case .gemini:
             let probe = await GeminiCLI.probe(executable: executable, environment: environment)
+            noteAccount(probe.status, for: .gemini)
             statuses[.gemini] = probe.status
             capabilities[.gemini] = probe.capabilities
+            if let limits = probe.rateLimit { recordRateLimit(limits, observedAt: observedAt) }
+            else { rateLimits[.gemini] = nil }
         }
     }
 
     /// A running agent keeps the credentials it started with, so a new account needs a new process.
     private func noteAccount(_ status: AgentStatus, for agent: AgentKind) {
-        guard let previous = statuses[agent], previous.readiness == .ready, status.readiness == .ready,
-            previous.account != status.account || previous.plan != status.plan
-        else { return }
+        let previous = statuses[agent]
+        let signedOut = status.readiness == .signedOut || status.readiness == .notInstalled
+        let changedLogin = status.readiness == .ready && previous != nil
+            && (previous?.account != status.account || previous?.plan != status.plan || previous?.executable != status.executable)
+        guard signedOut || changedLogin else { return }
         rateLimits[agent] = nil
         for controller in controllers.values where controller.meta.agent == agent {
             controller.disconnectWhenIdle()
         }
+    }
+
+    func recordRateLimit(_ snapshot: RateLimitSnapshot, observedAt: Date = Date()) {
+        let agent = snapshot.agent
+        guard statuses[agent]?.readiness == .ready,
+              agent != .claude || workspace.preferences.claudeBilling == .subscription,
+              rateLimits[agent]?.measuredAt.map({ $0 <= observedAt }) != false else { return }
+        var snapshot = snapshot
+        snapshot.measuredAt = observedAt
+        rateLimits[agent] = snapshot
     }
 
     private func locate(_ agent: AgentKind, in environment: [String: String]) -> URL? {
@@ -981,7 +1004,10 @@ final class AppModel {
         }
         controller.onDraftChange = { [weak self] in self?.sessionChanged($0, transcriptChanged: false) }
         controller.onAttentionNeeded = { [weak self] in self?.attentionNeeded($0, $1) }
-        controller.onRateLimit = { [weak self] in self?.rateLimits[$0.agent] = $0 }
+        controller.onRateLimit = { [weak self, weak controller] snapshot in
+            guard let self, let controller, let project = project(for: controller.meta), project.runtime == nil else { return }
+            recordRateLimit(snapshot)
+        }
         controller.onCapabilities = { [weak self] agent, reported in
             if !reported.models.isEmpty { self?.capabilities[agent] = reported }
         }
@@ -1204,6 +1230,7 @@ final class AppModel {
         guard workspace.preferences.claudeBilling != billing else { return }
         signIns[.claude]?.stopWaiting()
         workspace.preferences.claudeBilling = billing
+        rateLimits[.claude] = nil
         scheduleSave()
         // Running sessions hold the old credentials in their environment.
         for controller in controllers.values where controller.meta.agent == .claude { controller.disconnectWhenIdle() }

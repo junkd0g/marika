@@ -7,6 +7,7 @@ public enum GeminiCLI {
     public struct Probe: Sendable {
         public var status: AgentStatus
         public var capabilities: AgentCapabilities?
+        public var rateLimit: RateLimitSnapshot?
     }
 
     public static func probe(executable: URL, environment: [String: String]) async -> Probe {
@@ -38,7 +39,39 @@ public enum GeminiCLI {
             status.readiness = isAuthenticationError(error) ? .signedOut : .unavailable(error.localizedDescription)
         }
         await connection.close()
-        return Probe(status: status, capabilities: capabilities)
+        let rateLimit = status.readiness == .ready
+            ? await planUsage(executable: executable, version: status.version, environment: environment, directory: directory) : nil
+        return Probe(status: status, capabilities: capabilities, rateLimit: rateLimit)
+    }
+
+    private static func planUsage(executable: URL, version: String?, environment: [String: String], directory: URL) async -> RateLimitSnapshot? {
+        guard let version = version.flatMap(ReleaseVersion.init), version >= ReleaseVersion("1.5.22")!,
+              environment["GEMINI_API_KEY"]?.isEmpty != false,
+              let result = try? await Command.run(executable, ["usage", "--json"], workingDirectory: directory,
+                                                  environment: environment, timeout: 10, outputLimit: 1_048_576),
+              result.status == 0, let payload = try? JSONValue(parsing: result.stdout) else { return nil }
+        return rateLimit(from: payload)
+    }
+
+    static func rateLimit(from payload: JSONValue) -> RateLimitSnapshot? {
+        let groups = payload["command"]?["data"]?["groups"]?.array ?? []
+        let windows = groups.enumerated().flatMap { index, group -> [RateLimitWindow] in
+            let name = group["name"]?.string ?? "Antigravity"
+            let buckets = group["buckets"]?.array ?? []
+            return buckets.enumerated().compactMap { bucketIndex, bucket in
+                guard let remaining = bucket["remaining_fraction"]?.double, (0...1).contains(remaining),
+                      let period = bucket["window"]?.string else { return nil }
+                let label: String
+                switch period {
+                case "5h": label = "5-hour limit"
+                case "weekly": label = "Weekly limit"
+                default: return nil
+                }
+                return RateLimitWindow(id: "\(index)-\(bucketIndex)", label: name + " · " + label, utilization: 1 - remaining,
+                                       resetsAt: RateLimitWindow.resetDate(bucket["reset_time"]))
+            }
+        }
+        return windows.isEmpty ? nil : RateLimitSnapshot(agent: .gemini, windows: windows)
     }
 
     static func isAuthenticationError(_ error: Error) -> Bool {

@@ -28,9 +28,17 @@ public enum ClaudeCLI {
         return authMethod == "claude.ai" ? "Claude plan" : "API billing"
     }
 
-    /// Reads the live model and command lists. `initialize` makes no model request, so this
-    /// costs nothing against the user's limits.
+    public struct Probe: Sendable {
+        public var capabilities: AgentCapabilities?
+        public var rateLimit: RateLimitSnapshot?
+    }
+
     public static func capabilities(executable: URL, environment: [String: String]) async -> AgentCapabilities? {
+        await probe(executable: executable, environment: environment, includeUsage: false).capabilities
+    }
+
+    /// The CLI handles both control requests locally, without submitting a prompt.
+    public static func probe(executable: URL, environment: [String: String], includeUsage: Bool) async -> Probe {
         let process = LineProcess(
             executable: executable,
             arguments: [
@@ -42,31 +50,58 @@ public enum ClaudeCLI {
         do {
             try process.start()
         } catch {
-            return nil
+            return Probe()
         }
         let timeout = Task {
             try? await Task.sleep(for: .seconds(15))
             if !Task.isCancelled { process.terminate() }
         }
-        defer { timeout.cancel() }
+        defer { timeout.cancel(); process.terminate() }
 
-        let request: JSONValue = [
-            "type": "control_request", "request_id": "probe", "request": ["subtype": "initialize"],
-        ]
-        guard let data = try? request.serialized() else { return nil }
-        process.write(data)
+        func write(_ subtype: String) {
+            let request: JSONValue = ["type": "control_request", "request_id": .string(subtype), "request": ["subtype": .string(subtype)]]
+            if let data = try? request.serialized() { process.write(data) }
+        }
 
-        var capabilities: AgentCapabilities?
+        write("initialize")
+        var result = Probe()
         for await output in process.output {
-            guard case .line(let line) = output, let frame = try? JSONValue(parsing: line) else { continue }
-            if frame["type"]?.string == "control_response", frame["response"]?["request_id"]?.string == "probe" {
-                if let response = frame["response"]?["response"] {
-                    capabilities = Self.capabilities(from: response)
-                }
-                process.closeInput()
+            guard case .line(let line) = output, let frame = try? JSONValue(parsing: line),
+                  frame["type"]?.string == "control_response", let reply = frame["response"] else { continue }
+            let response = reply["response"]
+            switch reply["request_id"]?.string {
+            case "initialize":
+                result.capabilities = response.map(Self.capabilities(from:))
+                guard includeUsage, reply["subtype"]?.string == "success" else { return result }
+                write("get_usage")
+            case "get_usage":
+                result.rateLimit = response.flatMap(Self.rateLimit(from:))
+                return result
+            default: break
             }
         }
-        return capabilities
+        return result
+    }
+
+    static func rateLimit(from response: JSONValue) -> RateLimitSnapshot? {
+        guard response["rate_limits_available"]?.bool == true, let limits = response["rate_limits"]?.object else { return nil }
+        func window(_ value: JSONValue, id: String, label: String) -> RateLimitWindow? {
+            guard let used = value["utilization"]?.double, used.isFinite, used >= 0 else { return nil }
+            let reset = RateLimitWindow.resetDate(value["resets_at"])
+            guard used > 0 || reset != nil else { return nil }
+            return RateLimitWindow(id: id, label: label, utilization: min(used / 100, 1), resetsAt: reset)
+        }
+        let keys = ["five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus"]
+        var windows = keys.compactMap { key in limits[key].flatMap { window($0, id: key, label: ClaudeTranslator.windowLabel(key)) } }
+        if let scoped = limits["model_scoped"]?.array, !scoped.isEmpty {
+            windows.removeAll { $0.id == "seven_day_sonnet" || $0.id == "seven_day_opus" }
+            windows += scoped.enumerated().compactMap { index, value in
+                guard let name = value["display_name"]?.string, !name.isEmpty else { return nil }
+                return window(value, id: "model-\(index)", label: name)
+            }
+        }
+        guard !windows.isEmpty else { return nil }
+        return RateLimitSnapshot(agent: .claude, windows: windows)
     }
 
     static func capabilities(from response: JSONValue) -> AgentCapabilities {

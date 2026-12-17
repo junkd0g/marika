@@ -47,6 +47,7 @@ struct GeminiTests {
         let probe = await GeminiCLI.probe(executable: cli.executable, environment: cli.environment)
         #expect(probe.status.readiness == .ready)
         #expect(probe.status.version == "1.2.3")
+        #expect(probe.rateLimit == nil)
         #expect(probe.capabilities?.models.map(\.id) == ["gemini-fixture-flash", "gemini-fixture-pro"])
         #expect(probe.capabilities?.models.first(where: \.isDefault)?.id == "gemini-fixture-flash")
         var environment = cli.environment
@@ -57,6 +58,21 @@ struct GeminiTests {
         let broken = await GeminiCLI.probe(executable: cli.directory.appendingPathComponent("missing"), environment: environment)
         if case .unavailable = broken.status.readiness {} else { Issue.record("Missing executable was reported as signed out") }
         #expect(try cli.frames().filter { $0["method"]?.string == "session/prompt" }.isEmpty)
+    }
+
+    @Test func readsSupportedAntigravityQuotaWithoutStartingATurn() async throws {
+        let cli = try install()
+        defer { try? FileManager.default.removeItem(at: cli.directory) }
+        var environment = cli.environment
+        environment["ACP_FIXTURE_VERSION"] = "1.5.22"
+        let probe = await GeminiCLI.probe(executable: cli.executable, environment: environment)
+        let limits = try #require(probe.rateLimit)
+        #expect(limits.windows.map(\.remainingFraction) == [0.75, 0.5])
+        #expect(limits.windows.map(\.label) == ["Gemini · 5-hour limit", "Claude & GPT · Weekly limit"])
+        #expect(limits.windows.allSatisfy { $0.resetsAt != nil })
+        let methods = try cli.frames().compactMap { $0["method"]?.string }
+        #expect(methods.contains("usage"))
+        #expect(!methods.contains("session/prompt"))
     }
 
     @Test func streamsAndResumesWithTheSelectedModelAndPermissionMode() async throws {

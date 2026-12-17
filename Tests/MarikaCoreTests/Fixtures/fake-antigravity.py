@@ -4,6 +4,15 @@ import json
 import os
 import sys
 
+if sys.argv[1:] == ["usage", "--json"]:
+    with open(os.environ["ACP_FIXTURE_LOG"], "a") as log:
+        log.write(json.dumps(dict(method="usage")) + "\n")
+    print(json.dumps(dict(command=dict(data=dict(groups=[
+        dict(name="Gemini", buckets=[dict(window="5h", remaining_fraction=.75, reset_time="2026-12-17T14:00:00Z")]),
+        dict(name="Claude & GPT", buckets=[dict(window="weekly", remaining_fraction=.5, reset_time="2026-12-21T12:00:00Z")]),
+    ])))))
+    sys.exit(0)
+
 assert sys.argv[1:3] == ["acp", "--sandbox"]
 session_id = "fixture-gemini-session"
 model = "gemini-fixture-flash"
@@ -48,7 +57,7 @@ for line in sys.stdin:
     rid = request.get("id")
     if method == "initialize":
         assert params["protocolVersion"] == 1
-        send(id=rid, result=dict(protocolVersion=1, agentInfo=dict(name="fixture", version="1.2.3"),
+        send(id=rid, result=dict(protocolVersion=1, agentInfo=dict(name="fixture", version=os.environ.get("ACP_FIXTURE_VERSION", "1.2.3")),
              agentCapabilities=dict(sessionCapabilities=dict(resume={}, close={}),
                                     promptCapabilities=dict(image=True))))
     elif method in ("session/new", "session/resume"):

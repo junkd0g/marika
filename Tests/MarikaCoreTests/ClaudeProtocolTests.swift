@@ -109,6 +109,20 @@ struct ClaudeProtocolTests {
         #expect(capabilities.version != nil)
     }
 
+    @Test func usageControlReturnsPlanWindowsWithoutAssumingMissingLimitsAreUnused() throws {
+        let payload: JSONValue = ["rate_limits_available": true, "rate_limits": [
+            "five_hour": ["utilization": 1, "resets_at": "2026-12-17T14:10:00.000Z"],
+            "seven_day": ["utilization": 22, "resets_at": "2026-12-21T12:00:00Z"],
+            "model_scoped": [["display_name": "Sonnet", "utilization": 7]],
+            "extra_usage": ["utilization": 100],
+        ]]
+        let usage = try #require(ClaudeCLI.rateLimit(from: payload))
+        #expect(usage.windows.map(\.label) == ["5-hour limit", "Weekly limit", "Sonnet"])
+        #expect(usage.windows.map(\.utilization) == [0.01, 0.22, 0.07])
+        #expect(usage.windows.prefix(2).allSatisfy { $0.resetsAt != nil })
+        #expect(ClaudeCLI.rateLimit(from: ["rate_limits_available": false, "rate_limits": [:]]) == nil)
+    }
+
     @Test func theCLIHasTheLastWordOnTheMode() throws {
         var translator = ClaudeTranslator(workingDirectory: "/tmp")
         let events = translator.translate(["type": "system", "subtype": "status", "permissionMode": "acceptEdits"])

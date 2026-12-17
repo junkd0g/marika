@@ -1,8 +1,9 @@
-public let marikaCoreVersion = "0.3.4"
+public let marikaCoreVersion = "0.3.5"
 
 public let marikaReleaseNotes = """
 # What's new
 
+- AI usage lists your signed-in providers in the sidebar. Open **Usage → Account limits** to see remaining quota, reset times, and when Marika checked.
 - Your messages sit on the right with a small **You** label and a thin accent line. Agent replies stay on the left.
 - Signed previews download updates in the background and install them when you quit Marika.
 - Choose **Marika → Check for Updates…** to check and install from inside the app.

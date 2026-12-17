@@ -280,6 +280,14 @@ public struct RateLimitWindow: Codable, Equatable, Sendable, Identifiable {
         self.utilization = utilization
         self.resetsAt = resetsAt
     }
+
+    public var remainingFraction: Double { utilization.isFinite ? max(0, min(1, 1 - utilization)) : 0 }
+
+    static func resetDate(_ value: JSONValue?) -> Date? {
+        guard let timestamp = value?.string else { return nil }
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
+            ?? (try? Date.ISO8601FormatStyle().parse(timestamp))
+    }
 }
 
 public struct RateLimitSnapshot: Codable, Equatable, Sendable {
@@ -287,12 +295,14 @@ public struct RateLimitSnapshot: Codable, Equatable, Sendable {
     public var windows: [RateLimitWindow]
     public var isExhausted: Bool
     public var resetsAt: Date?
+    public var measuredAt: Date?
 
-    public init(agent: AgentKind, windows: [RateLimitWindow], isExhausted: Bool = false, resetsAt: Date? = nil) {
+    public init(agent: AgentKind, windows: [RateLimitWindow], isExhausted: Bool = false, resetsAt: Date? = nil, measuredAt: Date? = nil) {
         self.agent = agent
         self.windows = windows
         self.isExhausted = isExhausted
         self.resetsAt = resetsAt
+        self.measuredAt = measuredAt
     }
 }
 

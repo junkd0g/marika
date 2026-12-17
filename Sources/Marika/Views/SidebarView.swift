@@ -16,12 +16,37 @@ struct SidebarView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let reserved: CGFloat = model.rateLimits.isEmpty ? 651 : 677
+            let providerCount = model.signedInUsageProviders.count
+            let reserved: CGFloat = 651 + (providerCount == 0 ? 0 : 25 + 16 * CGFloat(providerCount))
             sidebar(spaceRows: max(1, min(4, Int((geometry.size.height - reserved) / 53))), compact: geometry.size.height < 730)
         }
     }
 
     private func sidebar(spaceRows: Int, compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            GeometryReader { navigation in
+                sidebarNavigation(spaceRows: spaceRows, compact: compact)
+                    .frame(height: navigation.size.height, alignment: .top)
+                    .clipped()
+            }
+            UsageFooter(compact: compact)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .background(Theme.sidebar)
+        .onChange(of: model.selectedSpace.id) { _, _ in searchText = "" }
+        .confirmationDialog("Delete “\(pendingSpaceDeletion?.name ?? "")”?", isPresented: Binding(
+            get: { pendingSpaceDeletion != nil }, set: { if !$0 { pendingSpaceDeletion = nil } }
+        ), titleVisibility: .visible, presenting: pendingSpaceDeletion) { space in
+            if let destination = model.workspace.spaces.first(where: { $0.id != space.id }) {
+                Button("Delete Space", role: .destructive) { model.deleteSpace(space.id, movingProjectsTo: destination.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { space in
+            Text("Its projects, notes, tickets and pinned files will move to “\(model.workspace.spaces.first(where: { $0.id != space.id })?.name ?? "another space")”. Your files and conversations are kept.")
+        }
+    }
+
+    private func sidebarNavigation(spaceRows: Int, compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: model.selectedSpace.symbol).font(.system(size: 18, weight: .semibold))
@@ -70,7 +95,7 @@ struct SidebarView: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Open a project (⌘O)")
                     .accessibilityLabel("Open Project")
             }
-            .padding(.horizontal, 20).padding(.bottom, 9)
+            .padding(.horizontal, 20).padding(.bottom, compact ? 6 : 9)
 
             HStack(spacing: 7) {
                 Image(systemName: "line.3.horizontal.decrease").foregroundStyle(.tertiary)
@@ -78,9 +103,9 @@ struct SidebarView: View {
                     .accessibilityLabel("Find a project")
             }
             .font(.system(size: 11.5))
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.horizontal, 10).padding(.vertical, compact ? 5 : 8)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, 12).padding(.bottom, 8)
+            .padding(.horizontal, 12).padding(.bottom, compact ? 5 : 8)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
@@ -114,24 +139,12 @@ struct SidebarView: View {
                 }
                 .padding(.horizontal, 10).padding(.bottom, 12)
             }
-            .frame(minHeight: compact ? 40 : 80)
+            .frame(minHeight: compact ? 20 : 60)
+            .layoutPriority(-1)
             #if DEBUG
                 .background(DebugViewMarker(name: "sidebar-project-list"))
             #endif
-            SpaceSwitcher(visibleRows: spaceRows) { pendingSpaceDeletion = $0 }
-            UsageFooter(compact: compact)
-        }
-        .background(Theme.sidebar)
-        .onChange(of: model.selectedSpace.id) { _, _ in searchText = "" }
-        .confirmationDialog("Delete “\(pendingSpaceDeletion?.name ?? "")”?", isPresented: Binding(
-            get: { pendingSpaceDeletion != nil }, set: { if !$0 { pendingSpaceDeletion = nil } }
-        ), titleVisibility: .visible, presenting: pendingSpaceDeletion) { space in
-            if let destination = model.workspace.spaces.first(where: { $0.id != space.id }) {
-                Button("Delete Space", role: .destructive) { model.deleteSpace(space.id, movingProjectsTo: destination.id) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { space in
-            Text("Its projects, notes, tickets and pinned files will move to “\(model.workspace.spaces.first(where: { $0.id != space.id })?.name ?? "another space")”. Your files and conversations are kept.")
+            SpaceSwitcher(visibleRows: spaceRows, compact: compact) { pendingSpaceDeletion = $0 }
         }
     }
 
@@ -228,6 +241,7 @@ private struct SpaceMenuActions: View {
 private struct SpaceSwitcher: View {
     @Environment(AppModel.self) private var model
     let visibleRows: Int
+    let compact: Bool
     let requestDeletion: (ProjectSpace) -> Void
 
     var body: some View {
@@ -247,14 +261,14 @@ private struct SpaceSwitcher: View {
                 ScrollView(.vertical) {
                     VStack(spacing: 5) {
                         ForEach(model.workspace.spaces) { space in
-                            SpaceSwitchButton(space: space, requestDeletion: requestDeletion).id(space.id)
+                            SpaceSwitchButton(space: space, compact: compact, requestDeletion: requestDeletion).id(space.id)
                         }
                     }.padding(.horizontal, 10).padding(.vertical, 2)
                 }.scrollIndicators(.automatic)
-                    .frame(height: CGFloat(min(model.workspace.spaces.count, visibleRows)) * 53 - 1)
+                    .frame(height: CGFloat(min(model.workspace.spaces.count, visibleRows)) * (compact ? 43 : 53) - 1)
                     .onChange(of: model.selectedSpace.id, initial: true) { _, id in scroll.scrollTo(id, anchor: .center) }
             }
-        }.padding(.top, 10).padding(.bottom, 12)
+        }.padding(.top, compact ? 5 : 10).padding(.bottom, compact ? 5 : 12)
             .overlay(alignment: .top) { Divider().padding(.horizontal, 16) }
     }
 }
@@ -263,6 +277,7 @@ private struct SpaceSwitchButton: View {
     @Environment(AppModel.self) private var model
     @State private var hovered = false
     let space: ProjectSpace
+    let compact: Bool
     let requestDeletion: (ProjectSpace) -> Void
 
     private var selected: Bool { model.selectedSpace.id == space.id }
@@ -292,7 +307,7 @@ private struct SpaceSwitchButton: View {
                     Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ink)
                 }
             }
-            .padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: 48)
+            .padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: compact ? 38 : 48)
             .background(selected ? Theme.selection : hovered ? Theme.surface : .clear,
                 in: RoundedRectangle(cornerRadius: 10))
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Theme.hairline.opacity(0.6) : .clear) }
@@ -344,30 +359,36 @@ private struct UsageFooter: View {
     @State private var showsUsage = false
     let compact: Bool
 
-    private var usage: [(id: String, agent: AgentKind, window: RateLimitWindow, isExhausted: Bool)] {
-        AgentKind.availableProviders.flatMap { agent -> [(id: String, agent: AgentKind, window: RateLimitWindow, isExhausted: Bool)] in
-            guard let snapshot = model.rateLimits[agent] else { return [] }
-            return snapshot.windows.map { ("\(agent.rawValue)-\($0.id)", agent, $0, snapshot.isExhausted) }
-        }
-    }
-
     var body: some View {
         VStack(spacing: compact ? 7 : 12) {
-            if !usage.isEmpty {
+            if !model.signedInUsageProviders.isEmpty {
                 Button { showsUsage.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "gauge.with.dots.needle.33percent")
-                        Text("Usage")
-                        Spacer(minLength: 4)
-                        Text(usageSummary).monospacedDigit()
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .medium))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Label("AI usage", systemImage: "gauge.with.dots.needle.33percent")
+                                .fontWeight(.semibold)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .medium))
+                        }
+                        ForEach(model.signedInUsageProviders) { agent in
+                            HStack(spacing: 6) {
+                                Text(agent.shortName)
+                                Spacer(minLength: 4)
+                                Text(model.limitSummary(for: agent)).monospacedDigit()
+                            }
+                            #if DEBUG
+                            .background(DebugViewMarker(name: "sidebar-account-limit-" + agent.rawValue))
+                            #endif
+                        }
                     }
                     .font(.system(size: 11))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                .popover(isPresented: $showsUsage, arrowEdge: .top) { usageDetails }
-                .help("View plan usage and reset times")
+                .popover(isPresented: $showsUsage, arrowEdge: .top) {
+                    AccountUsageView(compact: true)
+                }
+                .help("View remaining usage and reset times for signed-in providers")
             }
             HStack {
                 Button { model.chooseProject() } label: {
@@ -381,36 +402,5 @@ private struct UsageFooter: View {
         }
         .padding(.horizontal, 14).padding(.vertical, compact ? 9 : 14)
         .overlay(alignment: .top) { Divider() }
-    }
-
-    private var usageSummary: String {
-        AgentKind.availableProviders.compactMap { agent -> String? in
-            guard let highest = usage.filter({ $0.agent == agent }).map({ $0.window.utilization }).max() else { return nil }
-            return "\(agent.shortName) \(Int((highest * 100).rounded()))%"
-        }.joined(separator: " · ")
-    }
-
-    private var usageDetails: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Plan usage").font(.system(size: 14, weight: .semibold))
-            ForEach(usage, id: \.id) { _, agent, window, isExhausted in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(agent.shortName + " · " + window.label)
-                        Spacer()
-                        Text("\(Int((window.utilization * 100).rounded()))%").monospacedDigit()
-                    }
-                    .font(.system(size: 12))
-                    ProgressView(value: min(1, window.utilization))
-                        .tint(isExhausted || window.utilization > 0.9 ? .red : window.utilization > 0.7 ? Theme.attention : .accentColor)
-                        .controlSize(.small)
-                    if let resets = window.resetsAt {
-                        Text("Resets \(Format.reset(resets))")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .padding(20).frame(width: 300)
     }
 }

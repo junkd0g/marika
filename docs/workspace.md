@@ -416,6 +416,11 @@ connection is specific to each chat and is refreshed when that chat's agent proc
 
 ## Usage analytics
 
+The **AI usage** footer lists providers signed in on this Mac. Each row shows the lowest
+reported remaining quota across the provider’s active limits. Open it, or open **Usage → Account limits**,
+to see each limit, its reset time and when the figures were read. Signed-in providers without
+a quota reading show **Limits unavailable**. **Refresh limits** rereads the active CLI accounts.
+
 Open **Usage** in the sidebar or choose **Usage Analytics** in the command palette. The dashboard
 reads saved Marika conversations on this Mac and updates when new agent results arrive. Choose
 7 days, 30 days, 90 days or all time, then filter by this space, all spaces, a project or an agent.

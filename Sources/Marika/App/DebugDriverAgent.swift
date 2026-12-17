@@ -115,6 +115,19 @@
             case "agentsMock":
                 let seconds = step["seconds"]?.double ?? 1
                 model.agentFactoryOverride = { _ in DebugTaskAgent(seconds: seconds) }
+            case "usageAccountsFixture":
+                let active = Set((step["agents"]?.array ?? []).compactMap { $0.string.flatMap(AgentKind.init(rawValue:)) })
+                model.agentStatusOverride = Dictionary(uniqueKeysWithValues: AgentKind.availableProviders.map { agent in
+                    (agent, AgentStatus(readiness: active.contains(agent) ? .ready : .signedOut,
+                                        account: agent.shortName.lowercased() + "@example.invalid"))
+                })
+                await model.refreshAgents(force: true)
+                for agent in active where agent != .claude {
+                    model.recordRateLimit(RateLimitSnapshot(agent: agent, windows: [
+                        RateLimitWindow(id: "five_hour", label: "5-hour limit", utilization: 0.36, resetsAt: Date().addingTimeInterval(3_600)),
+                        RateLimitWindow(id: "weekly", label: "Weekly limit", utilization: 0.12, resetsAt: Date().addingTimeInterval(86_400)),
+                    ]))
+                }
             case "signInFixture":
                 let agent = AgentKind(rawValue: step["agent"]?.string ?? "codex") ?? .codex
                 let failFirst = step["failFirst"]?.bool ?? false
