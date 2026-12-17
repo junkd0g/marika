@@ -8,9 +8,11 @@ import Testing
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
     }
-    private func wait(_ phase: AgentSignIn.Phase, in flow: AgentSignIn) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while flow.phase != phase, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    private func wait(_ phase: AgentSignIn.Phase, in flow: AgentSignIn, timeout: Duration = .seconds(3)) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while flow.phase != phase, flow.phase != .failed, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         try #require(flow.phase == phase, "Expected \(phase), got \(flow.phase): \(flow.message ?? "")")
     }
 
@@ -33,11 +35,13 @@ import Testing
         try script.write(to: cli, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
         let flow = AgentSignIn(root: root)
+        defer { flow.stopWaiting() }
         var opened: URL?, refreshed = false
         flow.startBundledCodex(executable: cli, environment: [:], open: { opened = $0; return true }, refresh: { refreshed = true })
         flow.update(status: AgentStatus(readiness: .ready))
         #expect(flow.phase == .waiting)
-        try await wait(.succeeded, in: flow)
+        // This fixture starts a real child process and waits for its shutdown before refreshing the account.
+        try await wait(.succeeded, in: flow, timeout: .seconds(15))
         #expect(opened?.host == "auth.openai.com" && refreshed)
     }
 
