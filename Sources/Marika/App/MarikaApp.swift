@@ -203,7 +203,7 @@ struct MarikaCommands: Commands {
             Button("About Marika") { openWindow(id: "about") }
             Divider()
             Button("Check for Updates…") {
-                openWindow(id: "updates")
+                if !model.updates.supportsInstallation { openWindow(id: "updates") }
                 Task { await model.updates.check() }
             }
             Button("Release Notes…") { openWindow(id: "updates") }

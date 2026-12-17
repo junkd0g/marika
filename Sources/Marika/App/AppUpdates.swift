@@ -20,6 +20,7 @@ final class AppUpdates: NSObject {
     @ObservationIgnored private let checker = ReleaseChecker()
     #if !MARIKA_APP_STORE
     @ObservationIgnored private var sparkle: SPUStandardUpdaterController?
+    @ObservationIgnored private var postponedInstallation: Task<Void, Never>?
     #endif
     @ObservationIgnored var allowRelaunch: () -> Bool = { false }
     #if DEBUG
@@ -30,7 +31,10 @@ final class AppUpdates: NSObject {
         #if MARIKA_APP_STORE
         false
         #else
-        Bundle.main.bundleURL.pathExtension == "app" && SignedUpdateConfiguration(
+        Bundle.main.bundleURL.pathExtension == "app"
+            && Bundle.main.object(forInfoDictionaryKey: "SURequireSignedFeed") as? Bool == true
+            && Bundle.main.object(forInfoDictionaryKey: "SUVerifyUpdateBeforeExtraction") as? Bool == true
+            && SignedUpdateConfiguration(
             feedURL: Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
             publicKey: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String) != nil
         #endif
@@ -51,6 +55,13 @@ final class AppUpdates: NSObject {
         #endif
         guard !checkedAtLaunch, Bundle.main.bundleURL.pathExtension == "app" else { return }
         checkedAtLaunch = true
+        if supportsInstallation {
+            let updater = startSparkle().updater
+            if updater.automaticallyChecksForUpdates, updater.canCheckForUpdates {
+                updater.checkForUpdatesInBackground()
+            }
+            return
+        }
         await check()
         #endif
     }
@@ -59,6 +70,10 @@ final class AppUpdates: NSObject {
         #if MARIKA_APP_STORE
         NSWorkspace.shared.open(URL(string: "macappstore://showUpdatesPage")!)
         #else
+        if supportsInstallation {
+            startSparkle().checkForUpdates(nil)
+            return
+        }
         guard status != .checking else { return }
         status = .checking; errorMessage = nil
         do {
@@ -86,7 +101,6 @@ final class AppUpdates: NSObject {
     }
 
     private func publishedUpdate() async throws -> PublishedRelease? {
-        if supportsInstallation { return try await checker.latest() }
         #if arch(arm64)
         let architecture = "arm64"
         #else
@@ -97,36 +111,44 @@ final class AppUpdates: NSObject {
         return try await checker.websiteRelease(architecture: architecture, macOSVersion: version)
     }
 
-    func install() {
-        #if !MARIKA_APP_STORE
-        guard status == .available, supportsInstallation else { return }
-        guard allowRelaunch() else {
-            errorMessage = "Finish active agents and save editor changes before installing an update."
-            return
-        }
-        if sparkle == nil {
-            let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
-            sparkle = controller
-            controller.startUpdater()
-        }
-        guard let sparkle, sparkle.updater.canCheckForUpdates else { return }
-        // Sparkle downloads from the configured appcast and verifies the EdDSA signature.
-        sparkle.checkForUpdates(nil)
-        #endif
+    #if !MARIKA_APP_STORE
+    private func startSparkle() -> SPUStandardUpdaterController {
+        if let sparkle { return sparkle }
+        let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+        sparkle = controller
+        controller.startUpdater()
+        return controller
     }
+    #endif
 }
 
 #if !MARIKA_APP_STORE
 extension AppUpdates: SPUUpdaterDelegate {
+    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+                 untilInvokingBlock install: @escaping () -> Void) -> Bool {
+        guard !allowRelaunch() else { return false }
+        errorMessage = "Waiting for agents to finish and editor changes to be saved before restarting."
+        postponedInstallation?.cancel()
+        postponedInstallation = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self else { return }
+                guard allowRelaunch() else { continue }
+                postponedInstallation = nil
+                errorMessage = nil
+                install()
+                return
+            }
+        }
+        return true
+    }
 
-    func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
-        // Recheck immediately before relaunch: an agent may have started since the dialog opened.
-        let allowed = allowRelaunch()
-        if !allowed { errorMessage = "Finish active agents and save editor changes, then try installing again." }
-        return allowed
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        postponedInstallation?.cancel()
+        postponedInstallation = nil
+        errorMessage = nil
     }
 }
-
 #endif
 
 extension AppModel {

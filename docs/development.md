@@ -204,22 +204,23 @@ limitation in the change description until those checks have been completed.
 ## Signed app updates
 
 Sparkle is pinned through SwiftPM and embedded, with its helper services, in the app bundle.
-Development builds check marika.app’s download manifest for a compatible version and build.
-Builds configured for signed installation check GitHub and let Sparkle verify the update.
-To enable in-app installation, configure a real HTTPS appcast URL and Ed25519 public key when
-building. Archives and the appcast must be signed with the matching private key.
+Local builds without update signing check marika.app’s download manifest for a compatible build.
+The distributed preview starts Sparkle on launch. Sparkle verifies the feed and downloaded archive,
+prepares the update in the background, and installs it when Marika quits. The **Check for Updates…**
+command opens Sparkle for an immediate check and install. Archives and the appcast must use the
+same Ed25519 signing key as the public key in the installed app.
 
-After resolving the package, generate a release-signing key in your Keychain:
+After resolving the package, retrieve the release public key from the release machine’s Keychain:
 
 ```bash
-.build/artifacts/sparkle/Sparkle/bin/generate_keys --account marika-updates
+.build/artifacts/sparkle/Sparkle/bin/generate_keys --account marika-updates -p
 ```
 
 Use the public key printed by that tool. Use a higher version and build number for each release:
 
 ```bash
 MARIKA_VERSION=0.2.0 MARIKA_BUILD_NUMBER=2 \
-MARIKA_UPDATE_FEED_URL=https://github.com/junkd0g/marika/releases/latest/download/appcast.xml \
+MARIKA_UPDATE_FEED_URL=https://marika.app/downloads/appcast.xml \
 MARIKA_UPDATE_PUBLIC_KEY='<your public key>' \
 scripts/build-app.sh release
 ```
@@ -239,8 +240,9 @@ python3 scripts/package-update.py \
 
 The command verifies the archive against the public key embedded in the app and verifies the
 signed appcast. It writes `build/update-release/Marika-0.2.0.zip` and `appcast.xml`; it does not
-publish them. Attach those files to the corresponding GitHub release and use the same notes
-as the release description. Keep the private key in Keychain; CI can instead provide its path
+publish them. Attach the archive and appcast to the corresponding GitHub release. Once the archive
+is public, publish the generated appcast unchanged at `https://marika.app/downloads/appcast.xml`.
+Keep the private key in Keychain. CI can instead provide its path
 with `--private-key-file`. No private signing key is embedded in the app or committed to Git.
 
 `python3 scripts/test-update-package.py` verifies the packaging flow with an inert fixture app

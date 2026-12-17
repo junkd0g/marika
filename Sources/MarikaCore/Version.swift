@@ -1,11 +1,11 @@
-public let marikaCoreVersion = "0.3.2"
+public let marikaCoreVersion = "0.3.3"
 
 public let marikaReleaseNotes = """
 # What's new
 
-- Marika checks for updates on launch and shows a banner when a newer compatible version or build is available.
-- Download Update opens the official Mac archive. Update Details shows the installed and available builds and steps for replacing the app.
-- Later dismisses the banner for the current launch. You can still check from the Marika menu.
+- Signed previews download updates in the background and install them when you quit Marika.
+- Choose **Marika → Check for Updates…** to check and install from inside the app.
+- Pinned Context keeps file references available in each Space. Right-click a text file in Code and choose **Pin to Space**.
 
 ## In 0.3.0
 

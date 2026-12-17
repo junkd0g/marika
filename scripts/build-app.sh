@@ -114,6 +114,9 @@ elif feed or public_key:
         raise SystemExit('MARIKA_UPDATE_PUBLIC_KEY must be a base64 Ed25519 public key.')
     info['SUFeedURL'], info['SUPublicEDKey'] = feed, public_key
     info['SURequireSignedFeed'] = True
+    info['SUVerifyUpdateBeforeExtraction'] = True
+    info['SUEnableAutomaticChecks'] = True
+    info['SUAutomaticallyUpdate'] = True
 info_path.write_bytes(plistlib.dumps(info))
 # The app must load its embedded framework, rather than a local SwiftPM build folder.
 binary = str(app / 'Contents/MacOS/Marika')

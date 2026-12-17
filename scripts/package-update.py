@@ -29,7 +29,7 @@ try:
     valid_key = len(base64.b64decode(public_key, validate=True)) == 32
 except ValueError:
     valid_key = False
-if not valid_key or not info.get('SURequireSignedFeed'):
+if not valid_key or not info.get('SURequireSignedFeed') or not info.get('SUVerifyUpdateBeforeExtraction'):
     parser.error('Build with MARIKA_UPDATE_PUBLIC_KEY and signed-feed verification enabled first.')
 for value in [info.get('SUFeedURL', ''), args.download_prefix]:
     url = urllib.parse.urlsplit(value)

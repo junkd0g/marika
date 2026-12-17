@@ -34,7 +34,7 @@ try:
         CFBundleIdentifier='app.marika.update-fixture', CFBundleName='Marika', CFBundleExecutable='Marika',
         CFBundlePackageType='APPL', CFBundleShortVersionString='0.2.0', CFBundleVersion='2',
         LSMinimumSystemVersion='15.0', SUFeedURL='https://example.invalid/appcast.xml',
-        SUPublicEDKey=(root / 'public-0').read_text(), SURequireSignedFeed=True)))
+        SUPublicEDKey=(root / 'public-0').read_text(), SURequireSignedFeed=True, SUVerifyUpdateBeforeExtraction=True)))
     subprocess.run(['codesign', '--force', '--sign', '-', str(app)], check=True, capture_output=True)
     notes = root / 'notes.md'; notes.write_text('# Fixture release notes\n\nSigned updates preserve file integrity.\n')
 

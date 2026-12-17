@@ -88,11 +88,7 @@ struct UpdatesView: View {
                 }
                 Spacer(minLength: 0)
                 if updates.status == .available, let release = updates.release {
-                    if updates.supportsInstallation {
-                        Button("Download and Install…") { updates.install() }
-                            .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).disabled(!model.canInstallAppUpdate)
-                            .help(model.canInstallAppUpdate ? "Review and install the signed update" : "Finish active agents and save editor changes first")
-                    } else if let url = release.downloadURL {
+                    if let url = release.downloadURL {
                         Link("Download Update", destination: url)
                             .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true))
                             #if DEBUG
@@ -125,7 +121,8 @@ struct UpdatesView: View {
                 #if MARIKA_APP_STORE
                 Text("Updates are managed by the App Store.").font(.system(size: 11)).foregroundStyle(.secondary)
                 #else
-                Text("Marika checks for updates on launch.").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(updates.supportsInstallation ? "Automatic updates download in Marika and install when you quit." : "Marika checks for updates on launch.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                 #endif
                 Spacer()
                 #if !MARIKA_APP_STORE
