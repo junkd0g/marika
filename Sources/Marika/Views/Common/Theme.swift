@@ -23,7 +23,7 @@ enum Theme {
     static let sidebar = chrome
     static let composer = adaptive(light: 0xF0F0EB, dark: 0x20221F)
     static let selection = adaptive(light: 0xDDE0D8, dark: 0x373A34)
-    static let messageBubble = adaptive(light: 0xECEDE7, dark: 0x292C26)
+    static let userMessageAccent = adaptive(light: 0x6C743F, dark: 0xA9B46B)
     static let ink = adaptive(light: 0x272A25, dark: 0xE6E7E1)
     static let action = adaptive(light: 0x187D86, dark: 0x64B5BE)
     static let field = adaptive(light: 0xF9F9F5, dark: 0x242722)

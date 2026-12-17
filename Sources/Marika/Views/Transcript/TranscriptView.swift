@@ -319,13 +319,6 @@ private struct MessageRow: View {
             EmptyView()
         }
     }
-
-    private func messageHeader(_ sender: String) -> some View {
-        HStack(spacing: 7) {
-            Text(sender).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            Text(item.date, format: .dateTime.hour().minute()).font(.system(size: 10)).foregroundStyle(.tertiary)
-        }
-    }
 }
 
 private struct UserMessage: View {
@@ -333,22 +326,32 @@ private struct UserMessage: View {
     let images: [ImageAttachment]
 
     var body: some View {
-        HStack {
-            Spacer(minLength: 72)
-            VStack(alignment: .trailing, spacing: 6) {
-                if !images.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(images) { image in
-                            AttachmentThumbnail(attachment: image, size: 96)
-                        }
+        HStack(spacing: 0) {
+            Spacer(minLength: 48)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Text("You").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    if !text.isEmpty {
+                        CopyButton(text: text).accessibilityLabel("Copy your message")
                     }
                 }
-                if !text.isEmpty {
-                    SelectableMessageText(text, markdown: false, fillsWidth: false)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                        .background(Theme.messageBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    CopyButton(text: text).accessibilityLabel("Copy your message")
+                .padding(.leading, 12)
+                VStack(alignment: .leading, spacing: 6) {
+                    if !images.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(images) { image in
+                                AttachmentThumbnail(attachment: image, size: 96)
+                            }
+                        }
+                    }
+                    if !text.isEmpty {
+                        SelectableMessageText(text, markdown: false, fillsWidth: false)
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Theme.userMessageAccent).frame(width: 2)
+                        .accessibilityHidden(true)
                 }
             }
         }
