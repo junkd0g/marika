@@ -14,6 +14,17 @@ private func releaseChecker(_ code: Int = 200, body: String) -> ReleaseChecker {
 
 private let releaseBody = ##"{"tag_name":"v0.2.0","name":"Marika 0.2","body":"# New release\nSearch conversations.","html_url":"https://github.com/junkd0g/marika/releases/tag/v0.2.0","published_at":"2026-11-07T12:00:00Z","draft":false,"prerelease":false}"##
 
+private let previewManifest = #"{"schemaVersion":1,"version":"0.3.0","build":"10","channel":"developer-preview","architecture":"arm64","minimumOS":"15.0","downloadUrl":"/downloads/Marika-0.3.0-preview-apple-silicon.zip"}"#
+
+private func websiteChecker(body: String = previewManifest, responseURL: URL = ReleaseChecker.downloadManifestURL) -> ReleaseChecker {
+    ReleaseChecker { request in
+        #expect(request.url == ReleaseChecker.downloadManifestURL)
+        #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        return (Data(body.utf8), HTTPURLResponse(url: responseURL, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
 struct AppReleaseTests {
     @Test func comparesReleaseNumbersNumericallyAndHandlesPrereleasesAndBuildMetadata() throws {
         let ordered = ["0.9.0", "0.10.0", "1.0.0-alpha", "1.0.0-alpha.2", "1.0.0-alpha.10", "1.0.0-beta", "1.0.0", "1.1.0"]
@@ -44,6 +55,39 @@ struct AppReleaseTests {
         let beta = releaseBody.replacingOccurrences(of: #""prerelease":false"#, with: #""prerelease":true"#)
         #expect(try await releaseChecker(body: draft).latest() == nil)
         #expect(try await releaseChecker(body: beta).latest() == nil)
+    }
+
+    @Test func offersAnOfficialPreviewDownloadAndRecognizesBuildOnlyUpdates() async throws {
+        let version = try #require(ReleaseVersion("0.3.0"))
+        let release = try #require(try await websiteChecker().websiteRelease(architecture: "arm64", macOSVersion: ReleaseVersion("15.0")!))
+        #expect(release.isPreview && release.buildNumber == "10")
+        #expect(release.downloadURL?.absoluteString == "https://marika.app/downloads/Marika-0.3.0-preview-apple-silicon.zip")
+        #expect(release.isNewer(than: version, build: "9"))
+        #expect(!release.isNewer(than: version, build: "10"))
+        #expect(!release.isNewer(than: version, build: "11"))
+        #expect(!release.isNewer(than: version, build: "Development"))
+        #expect(release.isNewer(than: ReleaseVersion("0.2.0")!, build: "100"))
+        #expect(!release.isNewer(than: ReleaseVersion("0.4.0")!, build: "1"))
+    }
+
+    @Test func hidesDownloadsThatRequireADifferentMacOrSystemVersion() async throws {
+        #expect(try await websiteChecker().websiteRelease(architecture: "x86_64", macOSVersion: ReleaseVersion("15.0")!) == nil)
+        #expect(try await websiteChecker().websiteRelease(architecture: "arm64", macOSVersion: ReleaseVersion("14.7")!) == nil)
+    }
+
+    @Test func rejectsMisleadingDownloadPathsAndRedirectedManifests() async throws {
+        let official = "/downloads/Marika-0.3.0-preview-apple-silicon.zip"
+        for url in ["https://other.example/app.zip", "//other.example/app.zip", "/downloads/../app.zip",
+                    official + "?redirect=true", "/downloads/Marika-0.2.0-preview-apple-silicon.zip"] {
+            let body = previewManifest.replacingOccurrences(of: official, with: url)
+            await #expect(throws: ReleaseCheckError.self) {
+                try await websiteChecker(body: body).websiteRelease(architecture: "arm64", macOSVersion: ReleaseVersion("15.0")!)
+            }
+        }
+        await #expect(throws: ReleaseCheckError.self) {
+            try await websiteChecker(responseURL: URL(string: "https://other.example/build.json")!)
+                .websiteRelease(architecture: "arm64", macOSVersion: ReleaseVersion("15.0")!)
+        }
     }
 
     @Test func failuresAndMalformedResponsesDoNotPretendTheAppIsUpToDate() async throws {

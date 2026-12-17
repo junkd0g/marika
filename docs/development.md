@@ -204,7 +204,8 @@ limitation in the change description until those checks have been completed.
 ## Signed app updates
 
 Sparkle is pinned through SwiftPM and embedded, with its helper services, in the app bundle.
-Normal development builds provide version information, release notes, and GitHub release checks.
+Development builds check marika.app’s download manifest for a compatible version and build.
+Builds configured for signed installation check GitHub and let Sparkle verify the update.
 To enable in-app installation, configure a real HTTPS appcast URL and Ed25519 public key when
 building. Archives and the appcast must be signed with the matching private key.
 

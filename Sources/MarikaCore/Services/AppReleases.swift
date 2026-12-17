@@ -52,9 +52,21 @@ public struct PublishedRelease: Equatable, Sendable {
     public let notes: String
     public let url: URL
     public let publishedAt: Date?
+    public let buildNumber: String?
+    public let downloadURL: URL?
+    public let isPreview: Bool
 
-    public init(version: ReleaseVersion, title: String, notes: String, url: URL, publishedAt: Date? = nil) {
+    public init(version: ReleaseVersion, title: String, notes: String, url: URL, publishedAt: Date? = nil,
+                buildNumber: String? = nil, downloadURL: URL? = nil, isPreview: Bool = false) {
         self.version = version; self.title = title; self.notes = notes; self.url = url; self.publishedAt = publishedAt
+        self.buildNumber = buildNumber; self.downloadURL = downloadURL; self.isPreview = isPreview
+    }
+
+    public func isNewer(than installedVersion: ReleaseVersion, build installedBuild: String) -> Bool {
+        if version != installedVersion { return version > installedVersion }
+        guard let available = buildNumber.flatMap(ReleaseVersion.init),
+              let installed = ReleaseVersion(installedBuild) else { return false }
+        return available > installed
     }
 }
 
@@ -78,6 +90,7 @@ public struct ReleaseCheckError: LocalizedError {
 public actor ReleaseChecker {
     public static let repositoryURL = URL(string: "https://github.com/junkd0g/marika")!
     public static let endpoint = URL(string: "https://api.github.com/repos/junkd0g/marika/releases/latest")!
+    public static let downloadManifestURL = URL(string: "https://marika.app/downloads/build.json")!
     public typealias Fetch = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
     private let fetch: Fetch
 
@@ -96,19 +109,7 @@ public actor ReleaseChecker {
     }
 
     public func latest() async throws -> PublishedRelease? {
-        try Task.checkCancellation()
-        var request = URLRequest(url: Self.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Marika/" + marikaCoreVersion, forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await fetch(request)
-        try Task.checkCancellation()
-        if response.statusCode == 404 { return nil }
-        guard response.statusCode == 200 else {
-            throw ReleaseCheckError(message: response.statusCode == 403 || response.statusCode == 429
-                ? "GitHub is limiting update checks. Please try again later."
-                : "Couldn't check for updates (HTTP \(response.statusCode)). Try again.")
-        }
-        guard data.count <= 2_000_000 else { throw ReleaseCheckError(message: "The release response was too large.") }
+        guard let data = try await releaseData(at: Self.endpoint, accept: "application/vnd.github+json") else { return nil }
         struct Payload: Decodable {
             var tag_name: String
             var name: String?
@@ -130,5 +131,58 @@ public actor ReleaseChecker {
         return PublishedRelease(version: version, title: String((release.name ?? release.tag_name).prefix(200)),
             notes: String((release.body ?? "No release notes were provided.").prefix(100_000)), url: url,
             publishedAt: release.published_at.flatMap { ISO8601DateFormatter().date(from: $0) })
+    }
+
+    public func websiteRelease(architecture: String, macOSVersion: ReleaseVersion) async throws -> PublishedRelease? {
+        guard let data = try await releaseData(at: Self.downloadManifestURL, accept: "application/json", limit: 24_000)
+        else { return nil }
+        struct Manifest: Decodable {
+            let schemaVersion: Int
+            let version: String
+            let build: String
+            let channel: String
+            let architecture: String
+            let minimumOS: String
+            let downloadUrl: String
+        }
+        let invalid = ReleaseCheckError(message: "Marika’s website returned invalid download information.")
+        guard let manifest = try? JSONDecoder().decode(Manifest.self, from: data), manifest.schemaVersion == 1,
+              let version = ReleaseVersion(manifest.version), ReleaseVersion(manifest.build) != nil,
+              manifest.version.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
+              manifest.build.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
+              let minimumOS = ReleaseVersion(manifest.minimumOS),
+              let filenameArchitecture = ["arm64": "apple-silicon", "x86_64": "intel"][manifest.architecture],
+              manifest.channel == "developer-preview" || manifest.channel == "release" else { throw invalid }
+
+        let preview = manifest.channel == "developer-preview"
+        let filename = "Marika-\(manifest.version)\(preview ? "-preview" : "")-\(filenameArchitecture).zip"
+        guard manifest.downloadUrl == "/downloads/" + filename else { throw invalid }
+        guard architecture == manifest.architecture, macOSVersion >= minimumOS else { return nil }
+
+        let download = Self.downloadManifestURL.deletingLastPathComponent().appendingPathComponent(filename)
+        let notes = "Download and unzip the update. Quit Marika, then move the new Marika.app to Applications and choose Replace."
+        return PublishedRelease(version: version, title: "Marika " + manifest.version, notes: notes,
+                                url: Self.repositoryURL.appendingPathComponent("releases/tag/v" + manifest.version),
+                                buildNumber: manifest.build, downloadURL: download, isPreview: preview)
+    }
+
+    private func releaseData(at endpoint: URL, accept: String, limit: Int = 2_000_000) async throws -> Data? {
+        try Task.checkCancellation()
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        request.setValue("Marika/" + marikaCoreVersion, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await fetch(request)
+        try Task.checkCancellation()
+        if endpoint == Self.downloadManifestURL, response.url != endpoint {
+            throw ReleaseCheckError(message: "Marika’s update site returned an unexpected address.")
+        }
+        if response.statusCode == 404 { return nil }
+        guard response.statusCode == 200 else {
+            throw ReleaseCheckError(message: response.statusCode == 403 || response.statusCode == 429
+                ? "The update server is limiting checks. Please try again later."
+                : "Couldn’t check for updates (HTTP \(response.statusCode)). Try again.")
+        }
+        guard data.count <= limit else { throw ReleaseCheckError(message: "The release response was too large.") }
+        return data
     }
 }

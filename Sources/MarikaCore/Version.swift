@@ -1,7 +1,13 @@
-public let marikaCoreVersion = "0.3.0"
+public let marikaCoreVersion = "0.3.1"
 
 public let marikaReleaseNotes = """
 # What's new
+
+- Marika checks for updates on launch and shows a banner when a newer compatible version or build is available.
+- Download Update opens the official Mac archive. Update Details shows the installed and available builds and steps for replacing the app.
+- Later dismisses the banner for the current launch. You can still check from the Marika menu.
+
+## In 0.3.0
 
 - Follow agent replies as they stream, open tool activity in the reply card, and jump back to new replies from chat history.
 - Open a separate window from a Space or with Command-N. Reopened windows remember their display, size, and selected view.

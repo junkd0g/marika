@@ -15,6 +15,8 @@ final class AppUpdates: NSObject {
     private(set) var release: PublishedRelease?
     private(set) var lastChecked: Date?
     private(set) var errorMessage: String?
+    private var dismissedRelease: PublishedRelease?
+    @ObservationIgnored private var checkedAtLaunch = false
     @ObservationIgnored private let checker = ReleaseChecker()
     #if !MARIKA_APP_STORE
     @ObservationIgnored private var sparkle: SPUStandardUpdaterController?
@@ -34,6 +36,25 @@ final class AppUpdates: NSObject {
         #endif
     }
 
+    var announcement: PublishedRelease? {
+        guard status == .available, let release, dismissedRelease != release else { return nil }
+        return release
+    }
+
+    func dismissAnnouncement() { dismissedRelease = release }
+
+    func checkAtLaunch() async {
+        #if !MARIKA_APP_STORE
+        #if DEBUG
+        if DebugFixtureSettings.value("MARIKA_LIVE_UPDATES") != "1",
+           DebugFixtureSettings.value("MARIKA_DEMO") == "1" || DebugFixtureSettings.value("MARIKA_DRIVER") != nil { return }
+        #endif
+        guard !checkedAtLaunch, Bundle.main.bundleURL.pathExtension == "app" else { return }
+        checkedAtLaunch = true
+        await check()
+        #endif
+    }
+
     func check() async {
         #if MARIKA_APP_STORE
         NSWorkspace.shared.open(URL(string: "macappstore://showUpdatesPage")!)
@@ -44,9 +65,9 @@ final class AppUpdates: NSObject {
             let latest: PublishedRelease?
             #if DEBUG
                 if let releaseOverride { latest = try await releaseOverride() }
-                else { latest = try await checker.latest() }
+                else { latest = try await publishedUpdate() }
             #else
-                latest = try await checker.latest()
+                latest = try await publishedUpdate()
             #endif
             try Task.checkCancellation()
             release = latest; lastChecked = Date()
@@ -54,13 +75,26 @@ final class AppUpdates: NSObject {
             guard let installed = ReleaseVersion(installedVersion) else {
                 status = .failed; errorMessage = "This build has an unrecognized version. You can view releases on GitHub."; return
             }
-            status = latest.version > installed ? .available : .current
+            status = latest.isNewer(than: installed, build: installedBuild) ? .available : .current
         } catch is CancellationError {
             status = .idle
+            checkedAtLaunch = false
         } catch {
             status = .failed; errorMessage = error.localizedDescription
         }
         #endif
+    }
+
+    private func publishedUpdate() async throws -> PublishedRelease? {
+        if supportsInstallation { return try await checker.latest() }
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "x86_64"
+        #endif
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        guard let version = ReleaseVersion("\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)") else { return nil }
+        return try await checker.websiteRelease(architecture: architecture, macOSVersion: version)
     }
 
     func install() {

@@ -37,41 +37,12 @@ struct RootView: View {
                     .disabled(model.workspaceLoadFailed)
                     .navigationSplitViewColumnWidth(min: 210, ideal: 260, max: 340)
             } detail: {
-                if model.workspaceLoadFailed {
-                    ContentUnavailableView {
-                        Label("Couldn't load your workspace", systemImage: "externaldrive.badge.exclamationmark")
-                    } description: {
-                        Text("Your saved data has been kept. Open Saved Data to restore a valid workspace.json or its backup, then try again.")
-                    } actions: {
-                        Button("Open Saved Data") { model.showSavedData() }
-                        Button("Try Again") { Task { await model.retryStorage() } }
+                VStack(spacing: 0) {
+                    if model.isPrimaryWindow, model.isReady, !model.workspaceLoadFailed,
+                       let release = model.updates.announcement {
+                        UpdateAvailableBanner(release: release, dismiss: model.updates.dismissAnnouncement)
                     }
-                } else if !model.isReady {
-                    Color.clear
-                } else if model.selectedSpace.section == .attention {
-                    AttentionInboxView().workspaceInset().padding(.top, 10)
-                } else if model.selectedSpace.section == .notes {
-                    SpaceNotesView(spaceID: model.selectedSpace.id).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
-                } else if model.selectedSpace.section == .tickets {
-                    SpaceTicketsView(spaceID: model.selectedSpace.id).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
-                } else if model.selectedSpace.section == .usage {
-                    UsageDashboardView().id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
-                } else if model.showsWelcome {
-                    WelcomeView()
-                } else if let meta = model.selectedSession, let project = model.project(for: meta) {
-                    ProjectWorkspaceView(meta: meta, project: project)
-                        .id(project.id)
-                } else {
-                    Group {
-                        if model.workspace.projects.isEmpty && model.workspace.spaces.count == 1 { WelcomeView() }
-                        else { SpaceEmptyView() }
-                    }
-                        .overlay(alignment: .topLeading) {
-                            if !model.showsProjectSidebar {
-                                Button { model.showsProjectSidebar = true } label: { Image(systemName: "sidebar.left") }
-                                    .buttonStyle(.plain).padding(16).help("Show projects")
-                            }
-                        }
+                    workspaceDetail
                 }
             }
             .toolbar(removing: .title)
@@ -140,6 +111,44 @@ struct RootView: View {
                 openSettings()
             }
         #endif
+    }
+
+    @ViewBuilder private var workspaceDetail: some View {
+        if model.workspaceLoadFailed {
+            ContentUnavailableView {
+                Label("Couldn't load your workspace", systemImage: "externaldrive.badge.exclamationmark")
+            } description: {
+                Text("Your saved data has been kept. Open Saved Data to restore a valid workspace.json or its backup, then try again.")
+            } actions: {
+                Button("Open Saved Data") { model.showSavedData() }
+                Button("Try Again") { Task { await model.retryStorage() } }
+            }
+        } else if !model.isReady {
+            Color.clear
+        } else if model.selectedSpace.section == .attention {
+            AttentionInboxView().workspaceInset().padding(.top, 10)
+        } else if model.selectedSpace.section == .notes {
+            SpaceNotesView(spaceID: model.selectedSpace.id).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
+        } else if model.selectedSpace.section == .tickets {
+            SpaceTicketsView(spaceID: model.selectedSpace.id).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
+        } else if model.selectedSpace.section == .usage {
+            UsageDashboardView().id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
+        } else if model.showsWelcome {
+            WelcomeView()
+        } else if let meta = model.selectedSession, let project = model.project(for: meta) {
+            ProjectWorkspaceView(meta: meta, project: project).id(project.id)
+        } else {
+            Group {
+                if model.workspace.projects.isEmpty && model.workspace.spaces.count == 1 { WelcomeView() }
+                else { SpaceEmptyView() }
+            }
+            .overlay(alignment: .topLeading) {
+                if !model.showsProjectSidebar {
+                    Button { model.showsProjectSidebar = true } label: { Image(systemName: "sidebar.left") }
+                        .buttonStyle(.plain).padding(16).help("Show projects")
+                }
+            }
+        }
     }
 }
 

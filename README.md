@@ -479,8 +479,9 @@ checks cover spaces, tabs, editor drafts, chat history and responsive layouts. S
 
 ## Project status and contributing
 
-Marika is in **early development (0.1.0)** and is currently built from source. Version information,
-release notes and manual update checks are available in the app. Signed in-app installation
+Marika is available as a [developer preview](https://marika.app/) and can be built from source.
+Marika checks for updates on launch and offers a download when a newer compatible build is available.
+Signed in-app installation
 requires a configured update feed and published signed release; see the
 [release instructions](docs/development.md#signed-app-updates).
 

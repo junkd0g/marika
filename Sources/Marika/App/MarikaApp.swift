@@ -19,6 +19,10 @@ struct MarikaApp: App {
                     delegate.openPendingTaskActivity()
                     delegate.openPendingTicket()
                 }
+                .task {
+                    guard !PocketDeviceSetup.requested, !WorkflowRunner.requested else { return }
+                    await model.updates.checkAtLaunch()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await model.refreshAgents() }
                 }

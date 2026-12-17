@@ -46,10 +46,12 @@ build date, source revision, and location. Use **Reveal in Finder** to find that
 **Copy Build Info** when reporting a problem. Packaged builds include a source revision when
 built from a Git checkout, and identify builds made with local modifications.
 
-**Marika → Check for Updates…**, **Release Notes…**, and **Settings → Updates** show the installed
-version and build, release notes, and the latest published GitHub release. Checks run when you ask.
-No published release is reported separately from being up to date, and network failures remain
-visible with a retry action. Release builds configured with an appcast and public signing key offer
-**Download and Install…** through Sparkle, which verifies signed archives and feeds. Installation
-checks for working agents and unsaved or saving editor documents before allowing a restart.
-Development builds without a signing feed can check releases and open their download page.
+Marika checks for updates on launch and shows a banner when a newer version or build is available.
+Choose **Download Update** to get the compatible Mac ZIP from marika.app. After downloading, quit
+Marika, unzip the archive, and replace **Marika.app** in Applications. **Later** dismisses the
+banner for the current launch. **Marika → Check for Updates…** and **Settings → Updates** show the
+installed build and let you retry a check.
+
+Direct-distribution builds configured with a signed feed use Sparkle for **Download and Install…**.
+Sparkle verifies the archive and feed. Marika checks for working agents and unsaved editor
+documents before allowing a restart. The Mac App Store manages updates to its edition.
