@@ -9,6 +9,10 @@ public struct VerificationSnapshot: Codable, Equatable, Hashable, Sendable {
     public let fileCount: Int
     public let version: Int
 
+    public func matchesContents(of other: Self) -> Bool {
+        version == other.version && fileCount == other.fileCount && digest == other.digest
+    }
+
     public static func capture(at root: URL) async throws -> Self {
         let root = root.standardizedFileURL.resolvingSymlinksInPath()
         let discovered = await Git(environment: [:]).verificationPaths(at: root)

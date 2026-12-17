@@ -117,6 +117,7 @@ public struct TurnSummary: Codable, Equatable, Sendable {
     public var outputTokens: Int?
     /// The conversation's running total, at API list prices.
     public var totalCostUSD: Double?
+    public var usage: TurnUsage?
     public var message: String?
 
     public init(

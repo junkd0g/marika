@@ -59,10 +59,11 @@ for ui in records(lines, 'ui'):
     for name, control in ui['windowControls'].items():
         assert control and control['visible'] and control['enabled'], f'{name} window control is unavailable: {ui}'
         assert control['bounds']['width'] > 0 and control['bounds']['height'] > 0, control
-    speed, content = ui['speed'], ui['content']
-    assert speed and speed['width'] > 30 and speed['height'] > 5, ui
-    assert speed['x'] >= content['x'] and speed['x'] + speed['width'] <= content['x'] + content['width'] + 1, ui
+    control, content = ui['agentSettings'] or ui['speed'], ui['content']
+    assert control and control['width'] > 30 and control['height'] > 5, ui
+    assert control['x'] >= content['x'] and control['x'] + control['width'] <= content['x'] + content['width'] + 1, ui
     assert ui['composer']['height'] >= min(ui['composerUsedHeight'], 190) - 1, ui
+assert any(ui['agentSettings'] for ui in records(lines, 'ui')), 'The compact composer did not expose Agent settings'
 saved = json.loads((data / 'workspace.json').read_text())
 assert saved['sessions'][0]['serviceTier'] == 'ultrafast'
 assert saved['sessions'][0]['effort'] == 'high'

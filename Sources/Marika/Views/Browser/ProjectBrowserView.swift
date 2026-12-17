@@ -51,6 +51,22 @@ struct ProjectBrowserView: View {
             }
             tabs
             navigation.zIndex(10)
+            if let page = browser.selectedPage, let agent = browser.agentTabs[page.id] {
+                HStack(spacing: 8) {
+                    Label(agent.paused ? "You control this tab" : "Agent-controlled tab",
+                          systemImage: agent.paused ? "hand.raised" : "cursorarrow.motionlines")
+                    if let action = agent.action, !agent.paused {
+                        Text(action.dropFirst("browser_".count).replacingOccurrences(of: "_", with: " ").capitalized)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(agent.paused ? "Return to agent" : "Take over") {
+                        browser.setAgentPaused(!agent.paused, pageID: page.id)
+                    }
+                }
+                .font(.caption).padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Theme.panel)
+            }
             GeometryReader { geometry in
                 Rectangle().fill(Color.accentColor)
                     .frame(width: geometry.size.width * (browser.selectedPage?.isLoading == true ? max(0.03, browser.selectedPage?.progress ?? 0) : 0))
@@ -181,6 +197,11 @@ struct ProjectBrowserView: View {
                     } else { siteIcon(page.url).frame(width: 14, height: 14) }
                     Text(page.title).font(.system(size: 11.5, weight: selected ? .medium : .regular))
                         .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                    if let agent = browser.agentTabs[page.id] {
+                        Image(systemName: agent.paused ? "hand.raised" : "cursorarrow.motionlines")
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(agent.paused ? "Agent paused" : "Agent-controlled tab")
+                    }
                 }
                 .contentShape(Rectangle())
             }

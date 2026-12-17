@@ -37,9 +37,14 @@ import Observation
         let command = folder.appendingPathComponent("Sign In.command")
         let result = folder.appendingPathComponent("result")
         func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let arguments: String = switch agent {
+        case .claude: "auth login"
+        case .codex: "login"
+        case .gemini: "acp --login"
+        }
         let script = """
         #!/bin/zsh -l
-        \(quote(executable.path)) \(agent == .claude ? "auth login" : "login")
+        \(quote(executable.path)) \(arguments)
         MARIKA_LOGIN_RESULT=$?
         umask 077
         printf '%s\\n' "$MARIKA_LOGIN_RESULT" > \(quote(result.path))

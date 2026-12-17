@@ -25,8 +25,9 @@ test cases serially because many cases launch child processes. Concurrency-focus
 still exercise their own concurrent operations.
 
 The app also runs with `swift run Marika`. A bundled build is preferable for checking icons,
-signing, Keychain access and the browser helper. The build script uses a local Apple Development
-identity when available and otherwise signs ad hoc. No signing identity is needed to contribute.
+signing, Keychain access and the browser helper. Development builds use local ad hoc signing by
+default. Set `MARIKA_SIGNING_IDENTITY` to use a current Apple Development identity when you need a
+stable identity across builds, for example when testing Keychain access.
 
 ## Structure
 

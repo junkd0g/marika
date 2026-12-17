@@ -57,6 +57,8 @@ public struct TicketWork: Codable, Equatable, Sendable, Identifiable {
     public let contextDigest: String
     public var result: Result?
     public var acceptedAt: Date?
+    public var pullRequest: TicketPullRequest?
+    public var workflowRunID: UUID?
 
     public struct Result: Codable, Equatable, Sendable {
         public let outcome: TurnSummary.Outcome
@@ -72,6 +74,10 @@ public struct TicketWork: Codable, Equatable, Sendable, Identifiable {
         public init(failure: String, date: Date) {
             outcome = .failed; finishedAt = date; reply = String(failure.prefix(16_000))
             changedFiles = []; verification = nil
+        }
+        public init(teamReply: String?, changedFiles: [String], finishedAt: Date, verification: TaskVerificationRecord?) {
+            outcome = .completed; self.finishedAt = finishedAt; reply = teamReply.map { String($0.prefix(16_000)) }
+            self.changedFiles = changedFiles; self.verification = verification
         }
     }
 

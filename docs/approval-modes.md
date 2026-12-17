@@ -1,6 +1,6 @@
 # What each approval mode does
 
-The two agents have different safety controls, so the same mode can't always mean the same thing.
+Agents have different safety controls, so the same mode can't always mean the same thing.
 Marika's labels describe what each agent really does. The Codex column was measured against the real
 binary (0.166.0-alpha.6), not taken from documentation.
 
@@ -11,6 +11,17 @@ binary (0.166.0-alpha.6), not taken from documentation.
 | **Plan only** (Claude) / **Read only** (Codex) | Reads and plans, then you approve the plan. | Can read any file on your Mac, not just this project. There is no plan step. Changes are blocked unless the agent asks and you approve. |
 | **Auto** | A safety check reviews each action and asks when unsure. | Reads any file. Changes the project and temp folders without asking, except protected folders such as `.git`. Anything else is blocked unless the agent asks and you approve. The network follows your Codex settings, and is off by default. |
 | **Bypass** | No checks at all. | No checks and no sandbox. |
+
+## Gemini permissions
+
+Gemini uses the Antigravity CLI terminal sandbox and offers **Ask first**, **Accept edits**, and
+**Plan only**. In Ask first, tool requests reach Marika according to your Antigravity permission
+rules. Accept edits allows workspace file edits under those rules. Plan only asks Antigravity to
+explore and outline the work. Permission cards in Marika apply to the current action. Changes to
+the selected mode apply on the next message.
+
+Marika checks workspace `.agents/hooks.json` and `.agents/mcp_config.json` before sending to Gemini
+and asks for trust when it finds new or changed configuration. [Antigravity ACP permissions](https://antigravity.google/docs/ide/extensions/acp/)
 
 ## How Codex maps to these
 

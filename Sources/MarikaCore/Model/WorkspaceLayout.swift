@@ -1,11 +1,19 @@
 import Foundation
 
 public enum ProjectPanel: String, Codable, CaseIterable, Sendable {
-    case conversation = "Conversation", code = "Code", browser = "Browser", agents = "Agents", stats = "Stats", pipelines = "Pipelines", api = "API", changes = "Changes", terminal = "Terminal", research = "Research", design = "Design", containers = "Containers", qa = "QA"
-    public var title: String { self == .conversation ? "Chat" : rawValue }
-    public var shortcut: String {
-        switch self { case .conversation: "1"; case .code: "2"; case .browser: "3"; case .agents: "4"; case .stats: "5"; case .pipelines: "6"; case .api: "7"; case .changes: "8"; case .terminal: "9"; case .research: "0"; case .design: "g"; case .containers: "e"; case .qa: "j" }
+    case conversation = "Conversation", code = "Code", browser = "Browser", agents = "Agents", stats = "Stats", pipelines = "Pipelines", api = "API", changes = "Changes", terminal = "Terminal", research = "Research", design = "Design", containers = "Containers", qa = "QA", devices = "Devices", workflows = "Workflows", hosting = "Git Hosting", iphone = "iPhone App"
+    public var title: String {
+        switch self {
+        case .conversation: "Chat"
+        case .api: "API Client"
+        default: rawValue
+        }
     }
+    public var shortcut: String {
+        switch self { case .conversation: "1"; case .code: "2"; case .browser: "3"; case .agents: "4"; case .stats: "5"; case .pipelines: "6"; case .api: "7"; case .changes: "8"; case .terminal: "9"; case .research: "0"; case .design: "g"; case .containers: "e"; case .qa: "j"; case .devices: "d"; case .workflows: "w"; case .hosting: "h"; case .iphone: "" }
+    }
+    public var hasShortcut: Bool { self != .devices && self != .workflows && self != .hosting && self != .iphone }
+    public var shortcutLabel: String { hasShortcut ? "⌘" + shortcut : "" }
 }
 
 public enum MarkdownPresentation: String, Codable, CaseIterable, Sendable {

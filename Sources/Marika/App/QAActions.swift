@@ -3,6 +3,7 @@ import MarikaCore
 
 extension AppModel {
     func qa(for project: Project) -> QAWorkspace {
+        if !isPrimaryWindow { return sharedModel.qa(for: project) }
         if let existing = projectRuntimeTools[project.id]?.qa { return existing }
         let workspace = QAWorkspace(project: project, model: self)
         runtimeTools(for: project.id).qa = workspace
@@ -16,7 +17,7 @@ extension AppModel {
         let qa = qa(for: project), id = UUID()
         guard qa.data.drafts.count < 20 else { throw QAError("Review or discard existing drafts before generating more.") }
         let controller = try await launchAgent(in: project, agent: agent, settings: AgentSettings(mode: .plan),
-            prompt: QATools.prompt(id: id, requirement: requirement), isolated: false, name: "Draft QA cases")
+            prompt: QATools.prompt(id: id, requirement: requirement), isolated: false, name: "Draft QA cases", modelWorkflow: .qa)
         qa.data.drafts.append(QADraft(id: id, sessionID: controller.id, source: String(requirement.prefix(32_000)), ticketID: ticketID, designIDs: designIDs))
     }
 

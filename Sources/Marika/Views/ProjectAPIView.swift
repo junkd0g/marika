@@ -1,5 +1,6 @@
 import MarikaCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ProjectAPIView: View {
     @Environment(AppModel.self) private var model
@@ -23,9 +24,10 @@ private struct APIPlaygroundView: View {
     let project: Project
     @Bindable var workspace: APIWorkspace
     @State private var showEnvironment = false
+    @State private var showsNewRequest = false
 
     private var entries: [APIRequestItem] {
-        (project.apiCollection?.endpoints ?? []).map {
+        project.apiRequests.map {
             APIRequestItem(source: $0, saved: project.apiDrafts?[$0.id], draft: workspace.drafts[$0.id])
         }
     }
@@ -36,7 +38,7 @@ private struct APIPlaygroundView: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                header
+                header(compact: geometry.size.width < 760)
                 if let error = workspace.generatingError { notice(error, symbol: "exclamationmark.triangle", color: .red) }
                 if let agent, agent.isBusy {
                     HStack(spacing: 8) {
@@ -52,7 +54,7 @@ private struct APIPlaygroundView: View {
                     ContentUnavailableView {
                         Label("Explore your project's API", systemImage: "network")
                     } description: {
-                        Text("Generate requests from the routes and handlers in your project, then edit, send and compare responses here.")
+                        Text("Create a request or generate a collection from your project.")
                     } actions: {
                         Button("Generate collection", systemImage: "sparkles") { generate() }
                             .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).disabled(generating)
@@ -65,7 +67,7 @@ private struct APIPlaygroundView: View {
                     }
                 } else {
                     VStack(spacing: 0) {
-                        compactNavigation
+                        compactNavigation(inline: geometry.size.width >= 510)
                         Divider()
                         detail
                     }
@@ -73,6 +75,9 @@ private struct APIPlaygroundView: View {
             }
         }
         .background(Theme.canvas)
+        .sheet(isPresented: $showsNewRequest) {
+            APINewRequestView { try workspace.add($0, to: project, model: model) }
+        }
         .task(id: entries.map(\.id)) {
             if let selected { workspace.select(selected.source, project: project) }
             else if let first = entries.first { workspace.select(first.source, project: project) }
@@ -82,43 +87,50 @@ private struct APIPlaygroundView: View {
     private var generating: Bool { workspace.generating || agent?.isBusy == true }
     private func generate() { Task { await workspace.generate(project, model: model) } }
 
-    private var header: some View {
-        HStack(spacing: 12) {
+    private func header(compact: Bool) -> some View {
+        let collectionTitle = project.apiCollection == nil ? "Generate collection" : "Regenerate collection"
+        return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("API").font(.system(size: 21, weight: .semibold))
-                Text("\(project.name) · \(entries.count) \(entries.count == 1 ? "request" : "requests")")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("API Client").font(compact ? .title2.weight(.semibold) : Theme.displayTitle).foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(project.name).font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if let id = project.apiAgentID {
-                Button { model.openAgentChat(id) } label: { Image(systemName: "bubble.left") }
-                    .help("Open collection agent").accessibilityLabel("Open collection agent")
+                Button("Open collection agent", systemImage: "bubble.left") { model.openAgentChat(id) }
+                    .labelStyle(.iconOnly).buttonStyle(WorkspaceButtonStyle(compact: true))
+                    .help("Open collection agent")
             }
             if !entries.isEmpty {
-                Button("Regenerate", systemImage: "arrow.clockwise") { generate() }.disabled(generating)
-                    .buttonStyle(WorkspaceButtonStyle(compact: true))
+                if compact {
+                    Button(collectionTitle, systemImage: "arrow.clockwise") { generate() }
+                        .labelStyle(.iconOnly).buttonStyle(WorkspaceButtonStyle(compact: true))
+                        .help(collectionTitle).disabled(generating)
+                } else {
+                    Button(collectionTitle, systemImage: "arrow.clockwise") { generate() }
+                        .buttonStyle(WorkspaceButtonStyle(compact: true)).disabled(generating)
+                }
             }
-        }.padding(.horizontal, 18).padding(.vertical, 14)
+            Button("New request", systemImage: "plus") { showsNewRequest = true }
+                .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).fixedSize()
+                #if DEBUG
+                .background(DebugViewMarker(name: "api-new-request"))
+                #endif
+        }.padding(.horizontal, compact ? 16 : 22).padding(.vertical, compact ? 10 : 14)
     }
 
     private var search: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Find a request", text: $workspace.filter).textFieldStyle(.plain)
-                .accessibilityLabel("Find API requests").onExitCommand { workspace.filter = "" }
-            if !workspace.filter.isEmpty {
-                Button { workspace.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear request filter")
-            }
-        }.padding(8).background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
+        WorkspaceSearchField(placeholder: "Find a request", text: $workspace.filter)
+            .accessibilityLabel("Find API requests")
+            .onExitCommand { workspace.filter = "" }
     }
 
     private var requestList: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("REQUESTS").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                Text("Collection").font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Text("\(filtered.count)").font(.caption).foregroundStyle(.secondary)
+                Text("\(filtered.count) \(filtered.count == 1 ? "request" : "requests")").font(.caption).foregroundStyle(.secondary)
             }.padding(.top, 16)
             search
             if filtered.isEmpty {
@@ -139,24 +151,25 @@ private struct APIPlaygroundView: View {
                             Spacer(minLength: 0)
                             if workspace.runningRequests.contains(endpoint.id) { ProgressView().controlSize(.mini) }
                             else if workspace.hasChanges(endpoint.id) { Circle().fill(Color.accentColor).frame(width: 5, height: 5).padding(.top, 5).help("Unsaved changes") }
-                        }.padding(.vertical, 5).tag(endpoint.id).listRowSeparator(.hidden).help(endpoint.method + " " + endpoint.path)
+                        }.padding(.vertical, 6).tag(endpoint.id).listRowSeparator(.hidden).help(endpoint.method + " " + endpoint.path)
                     }
-                }.listStyle(.plain).scrollContentBackground(.hidden).padding(.horizontal, -6)
+                }.listStyle(.plain).tint(Theme.action).scrollContentBackground(.hidden).padding(.horizontal, -6)
             }
         }.padding(.horizontal, 12).background(Theme.panel)
     }
 
-    private var compactNavigation: some View {
-        VStack(spacing: 8) {
+    private func compactNavigation(inline: Bool) -> some View {
+        let layout = inline ? AnyLayout(HStackLayout(spacing: 9)) : AnyLayout(VStackLayout(spacing: 9))
+        return layout {
             search
-            Menu {
-                ForEach(filtered) { endpoint in
-                    Button(endpoint.method + " · " + endpoint.name) { workspace.select(endpoint.source, project: project) }
-                }
-                if filtered.isEmpty { Text("No matching requests") }
-            } label: {
-                Text(selected.map { $0.method + " · " + $0.name } ?? "Choose a request").lineLimit(1)
-            }.menuStyle(.borderlessButton).frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("Choose API request")
+            WorkspaceSelect(title: "Choose API request",
+                selection: Binding(get: { workspace.selectedRequestID ?? "" }, set: { id in
+                    if let item = entries.first(where: { $0.id == id }) { workspace.select(item.source, project: project) }
+                }), options: filtered.map(\.id), label: { id in
+                    if filtered.isEmpty { return "No matching requests" }
+                    return entries.first { $0.id == id }.map { $0.method + " · " + $0.name } ?? "Choose a request"
+                }, symbol: "list.bullet", height: 36)
+                .disabled(filtered.isEmpty)
         }.padding(.horizontal, 16).padding(.vertical, 10).background(Theme.panel)
     }
 
@@ -218,7 +231,7 @@ private struct APIRequestDetail: View {
     private var sections: [String] {
         switch draft.method {
         case "GRAPHQL": ["Operation", "Variables", "Headers", "Compare"]
-        case "GRPC": ["Message", "Metadata", "Compare"]
+        case "GRPC": ["Message", "Metadata", "Schema", "Compare"]
         default: ["Parameters", "Headers", "Body", "Compare"]
         }
     }
@@ -236,49 +249,24 @@ private struct APIRequestDetail: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(endpoint.name).font(.system(size: 16, weight: .semibold)).lineLimit(2)
+                            Text(endpoint.name).font(.title2.weight(.semibold)).lineLimit(2)
                             Spacer(minLength: 8)
-                            Button("Source", systemImage: "chevron.left.forwardslash.chevron.right") { model.openLocation(path: endpoint.source, line: endpoint.line ?? 1, root: project.url) }
-                                .buttonStyle(WorkspaceButtonStyle(compact: true))
-                                .help(endpoint.source + ":" + String(endpoint.line ?? 1))
+                            if !endpoint.source.isEmpty {
+                                Button("Source", systemImage: "chevron.left.forwardslash.chevron.right") {
+                                    model.openLocation(path: endpoint.source, line: endpoint.line ?? 1, root: project.url)
+                                }.buttonStyle(WorkspaceButtonStyle(compact: true))
+                                    .help(endpoint.source + ":" + String(endpoint.line ?? 1))
+                            }
                             Button(workspace.hasChanges(endpoint.id) ? "Save changes" : "Saved", systemImage: workspace.hasChanges(endpoint.id) ? "square.and.arrow.down" : "checkmark") {
                                 workspace.save(endpoint, project: project, model: model)
                             }.buttonStyle(WorkspaceButtonStyle(kind: workspace.hasChanges(endpoint.id) ? .primary : .quiet, compact: true))
                                 .disabled(!workspace.hasChanges(endpoint.id) || sending)
+                                #if DEBUG
+                                .background(DebugViewMarker(name: workspace.hasChanges(endpoint.id) ? "api-save-request" : "api-request-saved"))
+                                #endif
                         }
                         if let error = workspace.requestErrors[endpoint.id] { Text(error).font(.caption).foregroundStyle(.red) }
-                        WorkspaceFormField(title: "Base URL") {
-                            TextField(draft.method == "GRPC" ? "grpc://localhost:9090" : "http://localhost:8080", text: $draft.baseURL)
-                                .textFieldStyle(.workspace).accessibilityLabel("API base URL")
-                        }.disabled(sending)
-                        HStack(spacing: 8) {
-                            if APICollection.methods.contains(endpoint.method) {
-                                WorkspaceSelect(title: "HTTP method", selection: $draft.method, options: APICollection.methods,
-                                                label: { $0 }, height: 32)
-                                    .font(.system(size: 12, weight: .semibold, design: .monospaced)).frame(width: 104).disabled(sending)
-                            } else { APIMethodBadge(method: endpoint.method) }
-                            TextField(draft.method == "GRPC" ? "package.Service/Method" : "/path?query=value", text: $draft.path)
-                                .textFieldStyle(.workspace).font(.system(size: 12, design: .monospaced))
-                                .accessibilityLabel("API request path").disabled(sending)
-                            if sending {
-                                Button("Cancel", systemImage: "stop.fill") { workspace.cancel(endpoint.id) }
-                                    .buttonStyle(WorkspaceButtonStyle(compact: true)).frame(height: 32)
-                            } else {
-                                Button("Send", systemImage: "paperplane.fill") {
-                                    workspace.send(endpoint, project: project, environment: model.gitEnvironment)
-                                }.buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).keyboardShortcut(.return, modifiers: .command)
-                                    .disabled(!draft.validationErrors.isEmpty)
-                                    .help("Send request (⌘Return)")
-                                    #if DEBUG
-                                        .background(DebugViewMarker(name: "api-send"))
-                                    #endif
-                            }
-                        }
-                        HStack {
-                            Text(requestURL).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: 0)
-                            CopyButton(text: requestURL).accessibilityLabel("Copy request URL")
-                        }
+                        requestAddress(wide: geometry.size.width >= 650)
                         if !draft.validationErrors.isEmpty {
                             Label(draft.validationErrors.joined(separator: "\n"), systemImage: "exclamationmark.circle")
                                 .font(.caption).foregroundStyle(Theme.attention).fixedSize(horizontal: false, vertical: true)
@@ -290,9 +278,12 @@ private struct APIRequestDetail: View {
                             }.font(.caption)
                         }
                         WorkspaceTabPicker("Request section", selection: $section, options: sections)
+                            #if DEBUG
+                            .background(DebugViewMarker(name: "api-request-sections"))
+                            #endif
                         requestFields.disabled(sending)
                         if let note = endpoint.note { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                    }.padding(16)
+                    }.padding(18)
                 }.frame(height: height)
                 requestDivider(height: height, available: geometry.size.height)
                 APIResponseArea(result: workspace.result(for: endpoint.id), sending: sending,
@@ -308,6 +299,76 @@ private struct APIRequestDetail: View {
         }
         .onAppear { if section.isEmpty { section = initialSection } }
         .onChange(of: draft.method) { _, _ in if !sections.contains(section) { section = sections[0] } }
+    }
+
+    private func requestAddress(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if wide {
+                HStack(alignment: .bottom, spacing: 8) {
+                    methodField
+                    baseURLField.frame(maxWidth: 285)
+                    pathField
+                    sendButton
+                }
+            } else {
+                baseURLField
+                HStack(alignment: .bottom, spacing: 8) {
+                    methodField
+                    pathField
+                    sendButton
+                }
+            }
+            HStack(spacing: 8) {
+                Text(requestURL).font(Theme.codeSmall).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(requestURL)
+                Spacer(minLength: 0)
+                CopyButton(text: requestURL).accessibilityLabel("Copy request URL")
+            }
+        }.workspaceCard(padding: 12)
+    }
+
+    private var methodField: some View {
+        WorkspaceFormField(title: APICollection.methods.contains(endpoint.method) ? "Method" : "Protocol") {
+            if APICollection.methods.contains(endpoint.method) {
+                WorkspaceSelect(title: "HTTP method", selection: $draft.method, options: APICollection.methods,
+                                label: { $0 }, height: 33)
+                    .frame(width: 97).disabled(sending)
+            } else {
+                APIMethodBadge(method: endpoint.method).frame(height: 33)
+            }
+        }
+    }
+
+    private var baseURLField: some View {
+        WorkspaceFormField(title: draft.method == "GRPC" ? "Server address" : "Base URL") {
+            TextField(draft.method == "GRPC" ? "grpc://localhost:9090" : "http://localhost:8080", text: $draft.baseURL)
+                .textFieldStyle(.workspace).accessibilityLabel("API base URL").disabled(sending)
+        }
+    }
+
+    private var pathField: some View {
+        WorkspaceFormField(title: draft.method == "GRPC" ? "RPC method" : "Path") {
+            TextField(draft.method == "GRPC" ? "package.Service/Method" : "/path?query=value", text: $draft.path)
+                .textFieldStyle(.workspace).font(Theme.code)
+                .accessibilityLabel("API request path").disabled(sending)
+        }
+    }
+
+    @ViewBuilder private var sendButton: some View {
+        if sending {
+            Button("Cancel", systemImage: "stop.fill") { workspace.cancel(endpoint.id) }
+                .buttonStyle(WorkspaceButtonStyle(kind: .destructive, compact: true))
+                .fixedSize().frame(height: 33)
+        } else {
+            Button("Send", systemImage: "paperplane.fill") {
+                workspace.send(endpoint, project: project, environment: model.gitEnvironment)
+            }.buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).keyboardShortcut(.return, modifiers: .command)
+                .disabled(!draft.validationErrors.isEmpty)
+                .help("Send request (⌘Return)").fixedSize().frame(height: 33)
+                #if DEBUG
+                    .background(DebugViewMarker(name: "api-send"))
+                #endif
+        }
     }
 
     /// A short form should not inherit half of a very tall window's unused space.
@@ -344,9 +405,19 @@ private struct APIRequestDetail: View {
         switch section {
         case "Headers", "Metadata":
             editor($draft.headers, title: section == "Metadata" ? "Request metadata" : "Request headers", hint: "One Name: value header per line")
-        case "Body", "Operation", "Message":
-            editor($draft.body, title: section == "Operation" ? "GraphQL operation" : section == "Message" ? "gRPC message" : "Request body",
-                   hint: section == "Operation" ? "Write the GraphQL query or mutation." : "Enter the request payload.")
+        case "Operation":
+            VStack(alignment: .leading, spacing: 9) {
+                WorkspaceFormField(title: "Operation name") {
+                    TextField("Optional for a single operation", text: $draft.operationName)
+                        .textFieldStyle(.workspace).accessibilityLabel("GraphQL operation name")
+                }
+                editor($draft.body, title: "GraphQL operation", hint: "Write the GraphQL query or mutation.")
+            }
+        case "Body", "Message":
+            editor($draft.body, title: section == "Message" ? "gRPC message" : "Request body",
+                   hint: section == "Message" ? "Enter the protobuf message as JSON." : "Enter the request payload.")
+        case "Schema":
+            rpcSchema
         case "Variables":
             editor($draft.variables, title: "GraphQL variables", hint: "A JSON object, for example {\"limit\": 10}")
         case "Compare":
@@ -374,6 +445,7 @@ private struct APIRequestDetail: View {
                     Text("Query parameters").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Add", systemImage: "plus") { draft.queryParameters.append(.init()) }
+                        .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
                         .accessibilityLabel("Add query parameter")
                 }
                 ForEach(Array(draft.queryParameters.indices), id: \.self) { index in
@@ -391,6 +463,43 @@ private struct APIRequestDetail: View {
                 if draft.queryParameters.isEmpty { Text("No query parameters").font(.caption).foregroundStyle(.tertiary) }
             }
         }
+    }
+
+    private var rpcSchema: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            WorkspaceFormField(title: "Protocol Buffers file") {
+                HStack(spacing: 8) {
+                    TextField("Use server reflection", text: $draft.protoFile)
+                        .textFieldStyle(.workspace).accessibilityLabel("Project-relative proto file")
+                    Button("Choose .proto…") { chooseProto() }
+                        .buttonStyle(WorkspaceButtonStyle(compact: true))
+                }
+            }
+            if !draft.protoFile.isEmpty {
+                WorkspaceFormField(title: "Import directories") {
+                    TextField("One project-relative directory per line", text: $draft.protoImportPaths, axis: .vertical)
+                        .lineLimit(2...4).textFieldStyle(.workspace)
+                }
+            } else {
+                Text("Server reflection supplies the schema when no file is selected.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func chooseProto() {
+        let picker = NSOpenPanel()
+        picker.directoryURL = project.url
+        picker.allowedContentTypes = UTType(filenameExtension: "proto").map { [$0] } ?? []
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        let root = project.url.resolvingSymlinksInPath().standardizedFileURL
+        let file = url.resolvingSymlinksInPath().standardizedFileURL
+        guard file.path.hasPrefix(root.path + "/"), file.pathExtension.lowercased() == "proto" else {
+            workspace.requestErrors[endpoint.id] = "Choose a .proto file inside this project."
+            return
+        }
+        draft.protoFile = String(file.path.dropFirst(root.path.count + 1))
+        workspace.requestErrors[endpoint.id] = nil
     }
 
     private func queryField(_ index: Int, _ field: WritableKeyPath<APIRequestDraft.QueryParameter, String>) -> Binding<String> {
@@ -432,32 +541,22 @@ private struct APIResponseArea: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Response").font(.system(size: 12, weight: .semibold))
-                Spacer()
-                if sending { ProgressView().controlSize(.mini); Text("Sending…").font(.caption).foregroundStyle(.secondary) }
-                if !history.isEmpty {
-                    Menu("History (\(history.count))") {
-                        Button("Latest response") { selectedRun = nil }
-                        Divider()
-                        ForEach(history) { run in
-                            Button { selectedRun = run.id } label: {
-                                let title = run.date.formatted(date: .abbreviated, time: .standard) + " · " + run.request.method + " " + run.request.resolvedPath + " · " + run.primary.status
-                                if selectedRun == run.id { Label(title, systemImage: "checkmark") }
-                                else { Text(title) }
-                            }
-                        }
-                    }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Response history")
-                    if let result {
-                        Button { inspectedRun = result } label: { Image(systemName: "doc.text.magnifyingglass") }
-                            .help("View the saved request").accessibilityLabel("View request snapshot")
-                        Button { rerun(result) } label: { Image(systemName: "arrow.clockwise") }
-                            .disabled(sending || !result.request.validationErrors.isEmpty)
-                            .help("Rerun this request snapshot").accessibilityLabel("Rerun response request")
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    responseTitle
+                    Spacer(minLength: 8)
+                    responseActions
+                    responseTabs
                 }
-                WorkspaceTabPicker("Response section", selection: $section, options: ["Body", "Headers", "Raw"], fillsWidth: false)
-            }.padding(.horizontal, 16).padding(.vertical, 10)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        responseTitle
+                        Spacer(minLength: 4)
+                        responseActions
+                    }
+                    responseTabs
+                }
+            }.padding(.horizontal, 18).padding(.vertical, 10)
             Divider()
             if let result {
                 ScrollView {
@@ -468,7 +567,6 @@ private struct APIResponseArea: View {
                             Text("·")
                             Text(result.date, format: .dateTime.hour().minute().second())
                             Spacer()
-                            Button("View request") { inspectedRun = result }.buttonStyle(.link)
                         }.font(.caption).foregroundStyle(.secondary)
                         APIResponseCard(response: result.primary, target: result.target, section: section,
                                         project: project, workspace: workspace, openEnvironment: openEnvironment)
@@ -479,7 +577,7 @@ private struct APIResponseArea: View {
                     }.padding(16)
                 }
                 #if DEBUG
-                    .background(DebugViewMarker(name: result.primary.raw.contains("HTTP 200") || result.primary.raw.contains("gRPC OK") ? "api-response-ok" : "api-response"))
+                    .background(DebugViewMarker(name: !result.primary.isFailure ? "api-response-ok" : "api-response"))
                 #endif
             } else {
                 VStack(spacing: 8) {
@@ -489,13 +587,56 @@ private struct APIResponseArea: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }.background(Theme.panel)
+        }.background(Theme.canvas)
             .popover(item: $inspectedRun) { run in
                 APIRequestSnapshotView(run: run, canRestore: !sending) {
                     restore(run); inspectedRun = nil
                 }.frame(width: 540, height: 500)
             }
     }
+    private var responseTitle: some View {
+        HStack(spacing: 7) {
+            Text("Response").font(.system(size: 15, weight: .semibold))
+            if sending {
+                ProgressView().controlSize(.mini)
+                Text("Sending…").font(.caption).foregroundStyle(.secondary)
+            }
+        }.fixedSize()
+    }
+
+    private var responseTabs: some View {
+        WorkspaceTabPicker("Response section", selection: $section, options: ["Body", "Headers", "Raw"], fillsWidth: false)
+    }
+
+    private var responseActions: some View {
+        HStack(spacing: 4) {
+            if !history.isEmpty {
+                Menu {
+                    Button("Latest response") { selectedRun = nil }
+                    Divider()
+                    ForEach(history) { run in
+                        Button { selectedRun = run.id } label: {
+                            let title = run.date.formatted(date: .abbreviated, time: .standard) + " · " + run.request.method + " " + run.request.resolvedPath + " · " + run.primary.status
+                            if selectedRun == run.id { Label(title, systemImage: "checkmark") }
+                            else { Text(title) }
+                        }
+                    }
+                } label: {
+                    Label("History (\(history.count))", systemImage: "clock.arrow.circlepath")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 7).frame(height: 30).labelStyle(.titleAndIcon)
+                }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Response history")
+            }
+            if let result {
+                Button("View saved request", systemImage: "doc.text.magnifyingglass") { inspectedRun = result }
+                    .help("View the saved request")
+                Button("Rerun saved request", systemImage: "arrow.clockwise") { rerun(result) }
+                    .disabled(sending || !result.request.validationErrors.isEmpty)
+                    .help("Rerun this request snapshot")
+            }
+        }.labelStyle(.iconOnly).buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true)).fixedSize()
+    }
+
 }
 
 private struct APIResponseCard: View {
@@ -515,8 +656,9 @@ private struct APIResponseCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Label(response.status, systemImage: response.isFailure ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(response.isFailure ? .red : .green)
+                WorkspaceStatusBadge(title: response.status,
+                    symbol: response.isFailure ? "exclamationmark.circle.fill" : "checkmark.circle.fill",
+                    tint: response.isFailure ? Theme.deletion : Theme.addition)
                 Spacer()
                 Text(ByteCountFormatter.string(fromByteCount: Int64(response.bodyBytes), countStyle: .file) + " body").font(.caption).foregroundStyle(.secondary)
                 CopyButton(text: section == "Headers" ? response.headers : section == "Raw" ? response.raw : response.body)
@@ -529,8 +671,7 @@ private struct APIResponseCard: View {
             Divider()
             SelectableMessageText(text, markdown: false, font: .monospacedSystemFont(ofSize: 12, weight: .regular), lineSpacing: 2)
                 .accessibilityLabel("API response " + section.lowercased())
-        }.padding(12).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline) }
+        }.workspaceCard(padding: 13)
     }
 }
 
@@ -583,7 +724,14 @@ private struct APIRequestSnapshotView: View {
                     field("Method and URL", run.request.method + " " + run.target)
                     field("Headers", run.request.headers.isEmpty ? "No headers" : run.request.headers)
                     field(run.request.method == "GRAPHQL" ? "Operation" : "Body", run.request.body.isEmpty ? "Empty body" : run.request.body)
-                    if run.request.method == "GRAPHQL" { field("Variables", run.request.variables) }
+                    if run.request.method == "GRAPHQL" {
+                        if !run.request.operationName.isEmpty { field("Operation name", run.request.operationName) }
+                        field("Variables", run.request.variables)
+                    }
+                    if run.request.method == "GRPC" {
+                        field("Schema", run.request.protoFile.isEmpty ? "Server reflection" : run.request.protoFile)
+                        if !run.request.protoImportPaths.isEmpty { field("Import directories", run.request.protoImportPaths) }
+                    }
                     if run.comparison != nil { field("Comparison destination", run.request.requestURL(base: run.request.comparisonBaseURL)) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -615,7 +763,8 @@ private struct APIMethodBadge: View {
         }
     }
     var body: some View {
-        Text(method).font(.system(size: 9, weight: .bold, design: .monospaced))
+        Text(method == "GRAPHQL" ? "GraphQL" : method == "GRPC" ? "gRPC" : method)
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
             .foregroundStyle(color).padding(.horizontal, 6).padding(.vertical, 4)
             .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
     }

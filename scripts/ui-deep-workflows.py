@@ -103,7 +103,8 @@ def run(case):
                   s('assertMarker', name='knowledge-entry-' + second),
                   s('size', width=900, height=600), s('shot', path=str(fixture / 'knowledge.png'))]
     elif case == 'requests':
-        steps += [s('shortcut', key='7', exactMenu=True), s('wait', seconds=.3), s('apiClickSend'),
+        steps += [s('clickMarker', name='sidebar-open-api'), s('assertMarker', name='workspace-tab-api'),
+                  s('wait', seconds=.3), s('apiClickSend'),
                   s('apiRequestsTest'), s('size', width=900, height=600), s('appearance', dark=True),
                   s('wait', seconds=.3), s('shot', path=str(fixture / 'api-dark.png')),
                   s('appearance', dark=False), s('wait', seconds=.3), s('shot', path=str(fixture / 'api-light.png'))]

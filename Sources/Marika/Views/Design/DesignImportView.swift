@@ -45,7 +45,7 @@ struct DesignImportView: View {
                     ForEach(AgentKind.availableProviders) { Text($0.shortName).tag($0) }
                 }.frame(width: 220).onChange(of: model.agent) { _, _ in model.modelID = "" }
                 Picker("Model", selection: $model.modelID) {
-                    Text("Provider default").tag("")
+                    Text(model.defaultModelLabel).tag("")
                     ForEach(model.models) { Text($0.name).tag($0.id) }
                     if !model.modelID.isEmpty && !model.models.contains(where: { $0.id == model.modelID }) { Text(model.modelID).tag(model.modelID) }
                 }

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SpaceSection: String, Codable, CaseIterable, Sendable {
-    case projects = "Projects", notes = "Notes", tickets = "Tickets", attention = "Needs attention"
+    case projects = "Projects", notes = "Notes", tickets = "Tickets", attention = "Needs attention", usage = "Usage"
 }
 
 public struct SpaceNoteBlock: Codable, Equatable, Hashable, Sendable, Identifiable {
@@ -76,13 +76,15 @@ public struct SpaceTicket: Codable, Equatable, Sendable, Identifiable {
     public var designSource: DesignTicketSource?
     public var qaSource: QATicketSource?
     public var containerIncident: ContainerIncident?
+    public var agentSource: AgentTicketSource?
+    public var media: [TicketMedia]?
     public var displayTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled ticket" : title }
     public init(id: UUID = UUID(), key: String, title: String = "", status: Status = .todo, date: Date = Date()) {
         self.id = id; self.key = key; self.title = title; self.status = status
         body = ""; priority = .medium; kind = .task; assignee = ""; projectID = nil; archived = false
         createdAt = date; updatedAt = date
     }
-    public var searchableText: String { [key, title, body, assignee, kind.rawValue].joined(separator: " ") }
+    public var searchableText: String { ([key, title, body, assignee, kind.rawValue] + (media ?? []).map(\.name)).joined(separator: " ") }
 }
 
 extension Workspace {

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     @State private var searchText = ""
     @State private var pendingSpaceDeletion: ProjectSpace?
 
@@ -13,25 +14,26 @@ struct SidebarView: View {
         }
     }
 
-    private var designSelected: Bool {
-        model.selectedSpace.section == .projects && model.commandPanel == .design
-    }
-
     var body: some View {
         GeometryReader { geometry in
-            let reserved: CGFloat = model.rateLimits.isEmpty ? 591 : 617
-            sidebar(spaceRows: max(1, min(4, Int((geometry.size.height - reserved) / 53))))
+            let reserved: CGFloat = model.rateLimits.isEmpty ? 619 : 645
+            sidebar(spaceRows: max(1, min(4, Int((geometry.size.height - reserved) / 53))), compact: geometry.size.height < 730)
         }
     }
 
-    private func sidebar(spaceRows: Int) -> some View {
+    private func sidebar(spaceRows: Int, compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: model.selectedSpace.symbol).font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Theme.ink).frame(width: 36, height: 36)
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 11))
                     .overlay(alignment: .bottomTrailing) { Circle().fill(model.selectedSpace.color.tint).frame(width: 6, height: 6).padding(2) }
-                Text(model.selectedSpace.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.selectedSpace.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                    if let project = model.selectedProject, project.name != model.selectedSpace.name {
+                        Text(project.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 0)
                 Menu {
                     SpaceMenuActions(space: model.selectedSpace) { pendingSpaceDeletion = $0 }
@@ -39,37 +41,26 @@ struct SidebarView: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("Space options")
             }
-            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
+            .padding(.horizontal, 16).padding(.top, compact ? 4 : 16).padding(.bottom, compact ? 4 : 12)
+            sidebarAction("Open in New Window", symbol: "macwindow.badge.plus", compact: compact) {
+                openWindow(value: WorkspaceWindowRequest(sourceID: model.windowID, spaceID: model.selectedSpace.id))
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, compact ? 2 : 5)
+            .disabled(!model.isReady || model.workspaceLoadFailed)
+            .help("Open \(model.selectedSpace.name) in another window (⌘N)")
 
             VStack(spacing: 2) {
-                spaceSection("Needs attention", symbol: "tray", section: .attention,
-                    count: model.attentionItems.filter { model.project(id: $0.projectID)?.spaceID == model.selectedSpace.id }.count)
-                spaceSection("Notes", symbol: "doc.text", section: .notes, count: model.selectedSpace.notes.filter { !$0.archived }.count)
-                spaceSection("Tickets", symbol: "rectangle.3.group", section: .tickets, count: model.selectedSpace.tickets.filter { !$0.archived && $0.status != .done }.count)
-                sidebarAction("Design", symbol: "square.on.circle", selected: designSelected) {
-                    if let project = model.workspace.preferredProject(in: model.selectedSpace.id) {
-                        model.openProject(project, tab: .design)
-                    }
+                SpaceSidebarShortcuts(space: model.selectedSpace, compact: compact) { shortcut in
+                    shortcutContent(shortcut, compact: compact)
                 }
-                .disabled(model.spaceProjects.isEmpty)
-                .accessibilityLabel("Design in " + model.selectedSpace.name)
-                .help("Open the design canvas for this project (⌘G)")
-                #if DEBUG
-                    .background(DebugViewMarker(name: "sidebar-open-design"))
-                #endif
-                sidebarAction("Containers", symbol: "shippingbox", selected: model.selectedSpace.section == .projects && model.commandPanel == .containers) {
-                    if let project = model.workspace.preferredProject(in: model.selectedSpace.id) { model.openProject(project, tab: .containers) }
-                }.disabled(model.spaceProjects.isEmpty).accessibilityLabel("Containers in " + model.selectedSpace.name)
-                    .help("Docker and Kubernetes (⌘E)")
-                #if DEBUG
-                    .background(DebugViewMarker(name: "sidebar-open-containers"))
-                #endif
-                Divider().padding(.horizontal, 10).padding(.vertical, 7)
-                sidebarAction("New chat", symbol: "square.and.pencil") { model.newSessionInCurrentProject() }
-                sidebarAction("Search project", symbol: "magnifyingglass") { model.showsProjectSearch = true }
+                .id(model.selectedSpace.id)
+                Divider().padding(.horizontal, 10).padding(.vertical, compact ? 4 : 7)
+                sidebarAction("New chat", symbol: "square.and.pencil", compact: compact) { model.newSessionInCurrentProject() }
+                sidebarAction("Search project", symbol: "magnifyingglass", compact: compact) { model.showsProjectSearch = true }
                     .disabled(model.selectedProject == nil)
             }
-            .padding(.horizontal, 10).padding(.bottom, 20)
+            .padding(.horizontal, 10).padding(.bottom, compact ? 6 : 20)
 
             HStack {
                 Text("Projects").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
@@ -123,12 +114,12 @@ struct SidebarView: View {
                 }
                 .padding(.horizontal, 10).padding(.bottom, 12)
             }
-            .frame(minHeight: 80)
+            .frame(minHeight: compact ? 40 : 80)
             #if DEBUG
                 .background(DebugViewMarker(name: "sidebar-project-list"))
             #endif
             SpaceSwitcher(visibleRows: spaceRows) { pendingSpaceDeletion = $0 }
-            UsageFooter()
+            UsageFooter(compact: compact)
         }
         .background(Theme.sidebar)
         .onChange(of: model.selectedSpace.id) { _, _ in searchText = "" }
@@ -144,14 +135,48 @@ struct SidebarView: View {
         }
     }
 
-    private func spaceSection(_ title: String, symbol: String, section: SpaceSection, count: Int) -> some View {
+    @ViewBuilder private func shortcutContent(_ shortcut: SpaceSidebarShortcut, compact: Bool) -> some View {
+        switch shortcut {
+        case .attention:
+            spaceSection("Needs attention", symbol: "tray", section: .attention,
+                count: model.attentionItems.filter { model.project(id: $0.projectID)?.spaceID == model.selectedSpace.id }.count, compact: compact)
+        case .notes:
+            spaceSection("Notes", symbol: "doc.text", section: .notes, count: model.selectedSpace.notes.filter { !$0.archived }.count, compact: compact)
+        case .tickets:
+            spaceSection("Tickets", symbol: "rectangle.3.group", section: .tickets, count: model.selectedSpace.tickets.filter { !$0.archived && $0.status != .done }.count, compact: compact)
+        case .design:
+            projectShortcut("Design", symbol: "square.on.circle", panel: .design, marker: "design", help: "Open the design canvas for this project (⌘G)", compact: compact)
+        case .containers:
+            projectShortcut("Containers", symbol: "shippingbox", panel: .containers, marker: "containers", help: "Docker and Kubernetes (⌘E)", compact: compact)
+        case .api:
+            projectShortcut("API Client", symbol: "network", panel: .api, marker: "api", help: "Open the project's API requests (⌘7)", compact: compact)
+        case .usage:
+            spaceSection("Usage", symbol: "chart.bar.xaxis", section: .usage, count: 0, compact: compact)
+        }
+    }
+
+    private func projectShortcut(_ title: String, symbol: String, panel: ProjectPanel, marker: String, help: String, compact: Bool) -> some View {
+        sidebarAction(title, symbol: symbol, selected: model.selectedSpace.section == .projects && model.commandPanel == panel, compact: compact) {
+            if let project = model.workspace.preferredProject(in: model.selectedSpace.id) {
+                model.openProject(project, tab: panel)
+            }
+        }
+        .disabled(model.spaceProjects.isEmpty)
+        .accessibilityLabel(title + " in " + model.selectedSpace.name)
+        .help(help)
+        #if DEBUG
+            .background(DebugViewMarker(name: "sidebar-open-" + marker))
+        #endif
+    }
+
+    private func spaceSection(_ title: String, symbol: String, section: SpaceSection, count: Int, compact: Bool) -> some View {
         Button { model.openSpaceSection(section) } label: {
             HStack(spacing: 9) {
                 Image(systemName: symbol).frame(width: 16)
                 Text(title)
                 Spacer(minLength: 4)
                 if count > 0 { Text(String(count)).font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary) }
-            }.font(.system(size: 13.5)).padding(.horizontal, 10).padding(.vertical, 9)
+            }.font(.system(size: 13.5)).padding(.horizontal, 10).padding(.vertical, compact ? 4 : 9)
                 .contentShape(Rectangle())
                 .background(model.selectedSpace.section == section ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 10))
         }.buttonStyle(.plain).accessibilityLabel(title + " in " + model.selectedSpace.name)
@@ -161,11 +186,11 @@ struct SidebarView: View {
             #endif
     }
 
-    private func sidebarAction(_ title: String, symbol: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+    private func sidebarAction(_ title: String, symbol: String, selected: Bool = false, compact: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.system(size: 13.5)).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).padding(.vertical, 9).contentShape(Rectangle())
+                .padding(.horizontal, 10).padding(.vertical, compact ? 4 : 9).contentShape(Rectangle())
                 .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain).foregroundStyle(Theme.ink)
@@ -175,10 +200,16 @@ struct SidebarView: View {
 
 private struct SpaceMenuActions: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     let space: ProjectSpace
     let requestDeletion: (ProjectSpace) -> Void
 
     var body: some View {
+        Button("Open Space in New Window") {
+            openWindow(value: WorkspaceWindowRequest(sourceID: model.windowID, spaceID: space.id))
+        }
+        .disabled(!model.isReady || model.workspaceLoadFailed)
+        Divider()
         Button("Edit Space…") { model.showSpaceEditor(space.id) }
         Button("New Space…") { model.showSpaceEditor() }
         Divider()
@@ -309,6 +340,7 @@ private struct ProjectRow: View {
 private struct UsageFooter: View {
     @Environment(AppModel.self) private var model
     @State private var showsUsage = false
+    let compact: Bool
 
     private var usage: [(id: String, agent: AgentKind, window: RateLimitWindow, isExhausted: Bool)] {
         AgentKind.availableProviders.flatMap { agent -> [(id: String, agent: AgentKind, window: RateLimitWindow, isExhausted: Bool)] in
@@ -318,7 +350,7 @@ private struct UsageFooter: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: compact ? 7 : 12) {
             if !usage.isEmpty {
                 Button { showsUsage.toggle() } label: {
                     HStack(spacing: 6) {
@@ -345,7 +377,7 @@ private struct UsageFooter: View {
             }
             .buttonStyle(.plain).foregroundStyle(.secondary).font(.system(size: 12))
         }
-        .padding(14)
+        .padding(.horizontal, 14).padding(.vertical, compact ? 9 : 14)
         .overlay(alignment: .top) { Divider() }
     }
 

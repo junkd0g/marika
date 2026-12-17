@@ -1,88 +1,82 @@
-// Typesets the selected rounded M icon using the macOS system font.
+// Place the approved artwork on Marika's white tile and generate the macOS icon.
 // Run from the repository root: swift scripts/make-icon.swift
 import AppKit
-import CoreText
 
-let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-let descriptor = NSFont.systemFont(ofSize: 100, weight: .bold).fontDescriptor.withDesign(.rounded)!
-let font = NSFont(descriptor: descriptor, size: 100)!
-let ctFont = font as CTFont
-var character: UniChar = 77
-var glyph = CGGlyph()
-guard CTFontGetGlyphsForCharacters(ctFont, &character, &glyph, 1),
-      let original = CTFontCreatePathForGlyph(ctFont, glyph, nil) else {
-    fatalError("Cannot load the M letterform")
-}
-let bounds = original.boundingBoxOfPath
-let letterScale = min(545 / bounds.width, 570 / bounds.height)
-var placement = CGAffineTransform(a: letterScale, b: 0, c: 0, d: letterScale,
-                                 tx: 512 - bounds.midX * letterScale, ty: 512 - bounds.midY * letterScale + 4)
-let monogram = original.copy(using: &placement)!
-let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
-let outline = CGPath(roundedRect: tile, cornerWidth: 184, cornerHeight: 184, transform: nil)
-
-func render(size: Int) -> Data {
-    let bitmap = NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
-        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-        bytesPerRow: 0, bitsPerPixel: 0)!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-    let context = NSGraphicsContext.current!.cgContext
-    let scale = CGFloat(size) / 1024
-    context.scaleBy(x: scale, y: scale)
-    context.setAllowsAntialiasing(true)
-    context.addPath(outline)
-    context.setFillColor(NSColor.white.cgColor)
-    context.fillPath()
-    context.addPath(outline)
-    context.setStrokeColor(NSColor.black.withAlphaComponent(0.07).cgColor)
-    context.setLineWidth(1)
-    context.strokePath()
-    context.addPath(monogram)
-    context.setFillColor(NSColor(srgbRed: 0.07, green: 0.07, blue: 0.07, alpha: 1).cgColor)
-    context.fillPath()
-    NSGraphicsContext.restoreGraphicsState()
-    return bitmap.representation(using: .png, properties: [:])!
+struct IconBuildError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
 
-// Keep an editable, font-independent vector source alongside the packaged icon.
-var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 1024)
-let svgGlyph = monogram.copy(using: &flip)!
-var commands: [String] = []
-func point(_ point: CGPoint) -> String { String(format: "%.3f %.3f", point.x, point.y) }
-svgGlyph.applyWithBlock { element in
-    let item = element.pointee
-    switch item.type {
-    case .moveToPoint: commands.append("M " + point(item.points[0]))
-    case .addLineToPoint: commands.append("L " + point(item.points[0]))
-    case .addQuadCurveToPoint: commands.append("Q " + point(item.points[0]) + " " + point(item.points[1]))
-    case .addCurveToPoint: commands.append("C " + point(item.points[0]) + " " + point(item.points[1]) + " " + point(item.points[2]))
-    case .closeSubpath: commands.append("Z")
-    @unknown default: break
+let files = FileManager.default
+let resources = URL(fileURLWithPath: files.currentDirectoryPath).appendingPathComponent("Resources", isDirectory: true)
+let source = resources.appendingPathComponent("AppIcon-source.png")
+guard let image = NSBitmapImageRep(data: try Data(contentsOf: source)),
+      image.pixelsWide == image.pixelsHigh, image.pixelsWide >= 1024, image.hasAlpha else {
+    throw IconBuildError(message: "Use a square PNG with transparency and at least 1024 pixels per side.")
+}
+
+func run(_ executable: String, _ arguments: [String]) throws {
+    let task = Process()
+    let executableURL = URL(fileURLWithPath: executable)
+    task.executableURL = executableURL
+    task.arguments = arguments
+    task.standardOutput = FileHandle.nullDevice
+    try task.run()
+    task.waitUntilExit()
+    guard task.terminationStatus == 0 else {
+        throw IconBuildError(message: "\(executableURL.lastPathComponent) exited with status \(task.terminationStatus).")
     }
 }
-let svg = """
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <title>Marika — rounded M</title>
-  <rect x="100" y="100" width="824" height="824" rx="184" fill="white" stroke="#ededed"/>
-  <path d="\(commands.joined(separator: " "))" fill="#121212"/>
-</svg>
-"""
-try svg.write(to: root.appendingPathComponent("Resources/AppIcon-source.svg"), atomically: true, encoding: .utf8)
-try render(size: 1024).write(to: root.appendingPathComponent("Resources/AppIcon-source.png"))
-let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("Marika-\(UUID().uuidString).iconset")
-try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: iconset) }
-for points in [16, 32, 128, 256, 512] {
-    try render(size: points).write(to: iconset.appendingPathComponent("icon_\(points)x\(points).png"))
-    try render(size: points * 2).write(to: iconset.appendingPathComponent("icon_\(points)x\(points)@2x.png"))
+
+func renderIcon() throws -> Data {
+    guard let canvas = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8,
+        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+        bytesPerRow: 0, bitsPerPixel: 0
+    ), let graphics = NSGraphicsContext(bitmapImageRep: canvas) else {
+        throw IconBuildError(message: "Could not create the icon canvas.")
+    }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = graphics
+    graphics.imageInterpolation = .high
+
+    let tile = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 184, yRadius: 184)
+    NSColor.white.setFill()
+    tile.fill()
+    NSColor.black.withAlphaComponent(0.07).setStroke()
+    tile.lineWidth = 1
+    tile.stroke()
+
+    let artwork = NSImage(size: image.size)
+    artwork.addRepresentation(image)
+    artwork.draw(in: NSRect(x: 122, y: 122, width: 780, height: 780), from: .zero, operation: .sourceOver, fraction: 1)
+
+    guard let png = canvas.representation(using: .png, properties: [:]) else {
+        throw IconBuildError(message: "Could not encode the icon canvas.")
+    }
+    return png
 }
-let task = Process()
-task.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-task.arguments = ["-c", "icns", iconset.path, "-o", root.appendingPathComponent("Resources/AppIcon.icns").path]
-try task.run()
-task.waitUntilExit()
-guard task.terminationStatus == 0 else { fatalError("iconutil failed: \(task.terminationStatus)") }
-try render(size: 512).write(to: root.appendingPathComponent("Resources/AppIcon-preview.png"))
-print("Wrote typographic M icon using \(font.fontName), plus vector source and all macOS sizes.")
+
+let temporary = files.temporaryDirectory.appendingPathComponent("Marika-\(UUID().uuidString)", isDirectory: true)
+let iconset = temporary.appendingPathComponent("AppIcon.iconset", isDirectory: true)
+try files.createDirectory(at: iconset, withIntermediateDirectories: true)
+defer { try? files.removeItem(at: temporary) }
+let rendered = temporary.appendingPathComponent("AppIcon-rendered.png")
+try renderIcon().write(to: rendered)
+
+for points in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let pixels = String(points * scale)
+        let suffix = scale == 2 ? "@2x" : ""
+        let destination = iconset.appendingPathComponent("icon_\(points)x\(points)\(suffix).png")
+        try run("/usr/bin/sips", ["-z", pixels, pixels, rendered.path, "--out", destination.path])
+    }
+}
+
+let compiled = temporary.appendingPathComponent("AppIcon.icns")
+try run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", compiled.path])
+try Data(contentsOf: compiled).write(to: resources.appendingPathComponent("AppIcon.icns"), options: .atomic)
+try Data(contentsOf: iconset.appendingPathComponent("icon_512x512.png"))
+    .write(to: resources.appendingPathComponent("AppIcon-preview.png"), options: .atomic)
+print("Wrote AppIcon.icns and AppIcon-preview.png from AppIcon-source.png.")

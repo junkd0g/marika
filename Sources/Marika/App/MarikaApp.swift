@@ -10,23 +10,41 @@ struct MarikaApp: App {
 
     var body: some Scene {
         Window("Marika", id: "main") {
-            RootView()
-                .environment(model)
-                .frame(minWidth: 900, minHeight: 600)
+            WorkspaceWindowContent(model: model)
                 .task {
+                    guard !PocketDeviceSetup.requested else { return }
                     delegate.model = model
                     model.configureUpdater()
                     await model.bootstrap()
                     delegate.openPendingTaskActivity()
+                    delegate.openPendingTicket()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await model.refreshAgents() }
                 }
         }
         .defaultSize(Self.initialWindowSize)
+        .defaultLaunchBehavior(WorkflowRunner.requested ? .suppressed : .automatic)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
-        .commands { MarikaCommands(model: model) }
+        .commands { MarikaCommands(primaryModel: model) }
+
+        WindowGroup("Marika", for: WorkspaceWindowRequest.self) { $request in
+            let source = model.windows.models.first { $0.windowID == request?.sourceID } ?? model
+            AdditionalWorkspaceWindow(source: source, spaceID: request?.spaceID)
+        }
+        .defaultSize(Self.initialWindowSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unifiedCompact)
+        .commandsRemoved()
+
+        Window("About Marika", id: "about") {
+            AboutMarikaView()
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
 
         Window("Marika Updates", id: "updates") {
             UpdatesView().environment(model).frame(width: 620, height: 600)
@@ -56,8 +74,27 @@ struct MarikaApp: App {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor var model: AppModel?
     private var pendingActivity: (UUID, String)?
+    private var pendingTicketID: UUID?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if WorkflowRunner.requested {
+            NSApp.setActivationPolicy(.prohibited)
+            Task {
+                do { exit(try await WorkflowRunner.run()) }
+                catch {
+                    FileHandle.standardError.write(Data(("Workflow runner: " + error.localizedDescription + "\n").utf8))
+                    exit(1)
+                }
+            }
+            return
+        }
+        if PocketDeviceSetup.requested {
+            Task {
+                do { try await PocketDeviceSetup.prepare(); exit(0) }
+                catch { fputs("Pocket setup failed: \(error.localizedDescription)\n", stderr); exit(1) }
+            }
+            return
+        }
         // UserNotifications requires an app bundle; a bare SwiftPM executable has no
         // bundle proxy and can raise an Objective-C exception before the UI opens.
         if Bundle.main.bundleURL.pathExtension == "app" {
@@ -81,8 +118,32 @@ struct MarikaApp: App {
     func openPendingTaskActivity() {
         guard let model, model.isReady, let (projectID, eventID) = pendingActivity else { return }
         pendingActivity = nil
-        model.openTaskActivity(eventID, projectID: projectID)
+        let target = model.windows.focused ?? model
+        target.openTaskActivity(eventID, projectID: projectID)
+        model.windows.show(target.windowID)
         NSApp.activate()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let id = urls.lazy.compactMap(TicketLink.ticketID).first else { return }
+        pendingTicketID = id
+        openPendingTicket()
+    }
+
+    func openPendingTicket() {
+        guard let model, model.isReady, let id = pendingTicketID else { return }
+        pendingTicketID = nil
+        if model.ticketLocation(id) != nil {
+            let target = model.windows.focused ?? model
+            target.openTicket(id)
+            model.windows.show(target.windowID)
+            NSApp.activate()
+        } else {
+            let alert = NSAlert()
+            alert.messageText = "Ticket unavailable"
+            alert.informativeText = "This ticket could not be found in this Marika workspace."
+            alert.runModal()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -122,12 +183,21 @@ struct MarikaApp: App {
 }
 
 struct MarikaCommands: Commands {
-    @Bindable var model: AppModel
+    let primaryModel: AppModel
+    @FocusedValue(\.workspaceModel) private var focusedModel
     @FocusedValue(\.fileNavigator) private var fileNavigator
     @Environment(\.openWindow) private var openWindow
+    private var model: AppModel { primaryModel.windows.focused ?? focusedModel ?? primaryModel }
+
+    private func showWorkspace() {
+        if let target = primaryModel.windows.focused { primaryModel.windows.show(target.windowID) }
+        else { openWindow(id: "main") }
+    }
 
     var body: some Commands {
-        CommandGroup(after: .appInfo) {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Marika") { openWindow(id: "about") }
+            Divider()
             Button("Check for Updates…") {
                 openWindow(id: "updates")
                 Task { await model.updates.check() }
@@ -141,15 +211,18 @@ struct MarikaCommands: Commands {
                 } else { NSWorkspace.shared.open(URL(string: "https://marika.app/privacy.html")!) }
             }
             Button("Getting Started…") {
-                openWindow(id: "main")
+                showWorkspace()
                 model.showWelcome()
             }
             .disabled(!model.isReady || model.workspaceLoadFailed)
         }
         CommandGroup(replacing: .newItem) {
+            Button("New Window") { openWindow(value: WorkspaceWindowRequest(sourceID: model.windowID)) }
+                .keyboardShortcut("n")
+                .disabled(!model.isReady || model.workspaceLoadFailed)
             Button("Open Project…") { model.chooseProject() }
                 .keyboardShortcut("o")
-            Button("New Space…") { openWindow(id: "main"); model.showSpaceEditor() }
+            Button("New Space…") { showWorkspace(); model.showSpaceEditor() }
                 .disabled(model.workspaceLoadFailed)
             Button("Go to File…") { model.showCode(quickOpen: true) }
                 .keyboardShortcut("p")
@@ -167,7 +240,7 @@ struct MarikaCommands: Commands {
             Button("Command Palette…") { model.showsCommandPalette = true }.keyboardShortcut("k")
             Button("Search Project…") { model.showsProjectSearch = true }
                 .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(model.selectedSession == nil)
-            Button("Search Chat History…") { openWindow(id: "main"); model.showsChatHistorySearch = true }
+            Button("Search Chat History…") { showWorkspace(); model.showsChatHistorySearch = true }
                 .keyboardShortcut("h", modifiers: [.command, .shift]).disabled(model.workspaceLoadFailed)
             Button("Run or Stop Preview") {
                 guard let project = model.selectedProject else { return }
@@ -202,7 +275,7 @@ struct MarikaCommands: Commands {
                 Button("New Browser Tab") { model.activeBrowser?.newTab() }.keyboardShortcut("t")
                 Button("Close Browser Tab") {
                     if let browser = model.activeBrowser, let page = browser.selectedPage { browser.close(page) }
-                }.keyboardShortcut("w")
+                }.keyboardShortcut("w", modifiers: [.command, .control])
                 Button("Reopen Closed Browser Tab") { model.activeBrowser?.reopenClosedTab() }
                     .keyboardShortcut("t", modifiers: [.command, .shift]).disabled(model.activeBrowser?.closedTabs.isEmpty != false)
                 Divider()
@@ -225,7 +298,7 @@ struct MarikaCommands: Commands {
             }.disabled(model.activeBrowser == nil)
         }
         CommandMenu("Navigate") {
-            Button("Needs Attention") { openWindow(id: "main"); model.openSpaceSection(.attention) }
+            Button("Needs Attention") { showWorkspace(); model.openSpaceSection(.attention) }
                 .keyboardShortcut("i", modifiers: [.command, .shift]).disabled(!model.isReady || model.workspaceLoadFailed)
             Divider()
             Button(model.activeBrowser == nil ? "Previous Project Tab" : "Previous Browser Tab") {
@@ -255,9 +328,13 @@ struct MarikaCommands: Commands {
             }
             Divider()
             ForEach(AppModel.ProjectTab.allCases, id: \.self) { tab in
-                Button("Show \(tab.title)") { model.switchPanel(tab) }
-                    .keyboardShortcut(KeyEquivalent(Character(tab.shortcut)))
-                    .disabled(model.selectedSession == nil)
+                if tab.hasShortcut {
+                    Button("Show \(tab.title)") { model.switchPanel(tab) }
+                        .keyboardShortcut(KeyEquivalent(Character(tab.shortcut)))
+                        .disabled(model.selectedSession == nil)
+                } else {
+                    Button("Show \(tab.title)") { model.switchPanel(tab) }.disabled(model.selectedSession == nil)
+                }
             }
             Divider()
             Button("Back") {

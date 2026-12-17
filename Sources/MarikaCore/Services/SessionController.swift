@@ -7,14 +7,14 @@ import Observation
 public final class SessionController: Identifiable {
     public typealias AgentFactory = @MainActor (SessionMeta) async throws -> any AgentSession
 
-    public private(set) var meta: SessionMeta
+    public private(set) var meta: SessionMeta { didSet { publishLiveChange() } }
     public private(set) var reportedModel: String?
-    public private(set) var items: [TranscriptItem] = []
-    public private(set) var phase: AgentPhase = .idle
-    public private(set) var approvals: [ApprovalRequest] = []
+    public private(set) var items: [TranscriptItem] = [] { didSet { publishLiveChange() } }
+    public private(set) var phase: AgentPhase = .idle { didSet { publishLiveChange() } }
+    public private(set) var approvals: [ApprovalRequest] = [] { didSet { publishLiveChange() } }
     public private(set) var todos: [TodoItem] = []
     public private(set) var context: ContextUsage?
-    public private(set) var activity: String?
+    public private(set) var activity: String? { didSet { publishLiveChange() } }
     public private(set) var turnStartedAt: Date?
     /// The mode the running turn started in, for agents that can't change it mid-turn.
     public private(set) var runningMode: ApprovalMode?
@@ -49,7 +49,10 @@ public final class SessionController: Identifiable {
     @ObservationIgnored public var onRateLimit: ((RateLimitSnapshot) -> Void)?
     @ObservationIgnored public var onCapabilities: ((AgentKind, AgentCapabilities) -> Void)?
     @ObservationIgnored public var beforeTurn: ((SessionController, UserInput) async throws -> Void)?
+    @ObservationIgnored public var authorizeSharing: ((AgentKind) throws -> Void)?
     @ObservationIgnored public var afterTurn: ((SessionController) async -> Void)?
+    /// Resolves inherited preferences without writing them back as an explicit selection.
+    @ObservationIgnored public var resolveSettings: ((SessionMeta) -> AgentSettings)?
     @ObservationIgnored private var preparation: Task<Void, Never>?
     @ObservationIgnored private var completion: Task<Void, Never>?
     @ObservationIgnored private var connectionEpoch = 0
@@ -77,6 +80,37 @@ public final class SessionController: Identifiable {
     @ObservationIgnored private var flushScheduled = false
     @ObservationIgnored private var transcriptCheckpoint: Task<Void, Never>?
     @ObservationIgnored private var disconnectsWhenIdle = false
+    @ObservationIgnored public private(set) var liveRevision: UInt64 = 0
+    public let liveID = UUID()
+    @ObservationIgnored private var liveWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    @ObservationIgnored private var liveTimeouts: [UUID: Task<Void, Never>] = [:]
+
+    /// Waits for visible changes, including batched partial text, without coupling them to disk checkpoints.
+    public func waitForLiveChange(after revision: UInt64, timeout: Duration = .seconds(8)) async -> Bool {
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            guard !Task.isCancelled else { return false }
+            guard liveRevision == revision else { return true }
+            return await withCheckedContinuation { continuation in
+                liveWaiters[id] = continuation
+                liveTimeouts[id] = Task { [weak self] in
+                    do { try await Task.sleep(for: timeout); self?.finishLiveWait(id, changed: false) } catch {}
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.finishLiveWait(id, changed: false) }
+        }
+    }
+
+    private func publishLiveChange() {
+        liveRevision &+= 1
+        for id in Array(liveWaiters.keys) { finishLiveWait(id, changed: true) }
+    }
+
+    private func finishLiveWait(_ id: UUID, changed: Bool) {
+        liveTimeouts.removeValue(forKey: id)?.cancel()
+        liveWaiters.removeValue(forKey: id)?.resume(returning: changed)
+    }
 
     /// Text arrives token by token. Batching it keeps long answers from re-rendering on every
     /// token without any visible lag.
@@ -84,6 +118,8 @@ public final class SessionController: Identifiable {
     private static let checkpointInterval: Duration = .seconds(1)
 
     public init(meta: SessionMeta, items: [TranscriptItem] = [], makeAgent: @escaping AgentFactory) {
+        var meta = meta
+        meta.mode = meta.mode.supported(by: meta.agent)
         sessionID = meta.id
         self.meta = meta
         self.makeAgent = makeAgent
@@ -105,6 +141,7 @@ public final class SessionController: Identifiable {
     public var isBusy: Bool { phase != .idle }
     public var pendingApproval: ApprovalRequest? { approvals.first }
     public var hasStarted: Bool { !items.isEmpty }
+    public func awaitTurnFinalization() async { await completion?.value }
 
     /// The app mirrors this small record to workspace metadata without changing the transcript.
     public func recordAttention(_ record: SessionAttention) { meta.attention = record }
@@ -124,6 +161,9 @@ public final class SessionController: Identifiable {
 
     public func send(_ input: UserInput) {
         guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !input.images.isEmpty else { return }
+        if !isBusy { applyQueuedAgentIfIdle() }
+        do { try authorizeSharing?(meta.agent) }
+        catch { addNotice(Notice(level: .error, text: error.localizedDescription)); return }
         if meta.agentTask?.workspace?.status == .applied || meta.agentTask?.workspace?.status == .reviewed {
             meta.agentTask?.workspace?.status = .ready
             meta.agentTask?.workspace?.acceptedChanges = nil
@@ -133,7 +173,6 @@ public final class SessionController: Identifiable {
             addNotice(Notice(level: .error, text: "This agent's worktree was discarded. Start a new agent for another task."))
             return
         }
-        if !isBusy { applyQueuedAgentIfIdle() }
         let startsTurn = !isBusy
         let epoch = connectionEpoch
         flushDeltas()
@@ -159,9 +198,12 @@ public final class SessionController: Identifiable {
                 if startsTurn, let beforeTurn { try await beforeTurn(self, input) }
                 try Task.checkCancellation()
                 guard epoch == connectionEpoch else { throw CancellationError() }
-                let agent = try await connectedAgent()
+                let agent = try await connectedAgent(refreshSettings: startsTurn)
+                try Task.checkCancellation()
+                guard epoch == connectionEpoch else { throw CancellationError() }
                 let handoff = meta.needsProviderContext == true
                 let outgoing = handoff ? ProviderHandoff.input(input, history: handoffItems, task: meta.agentTask?.prompt) : input
+                try authorizeSharing?(meta.agent)
                 try await agent.send(outgoing)
                 if handoff, epoch == connectionEpoch {
                     meta.needsProviderContext = nil
@@ -195,6 +237,10 @@ public final class SessionController: Identifiable {
     }
 
     public func answer(_ request: ApprovalRequest, with decision: ApprovalDecision) {
+        if decision != .deny {
+            do { try authorizeSharing?(meta.agent) }
+            catch { addNotice(Notice(level: .error, text: error.localizedDescription)); return }
+        }
         approvals.removeAll { $0.id == request.id }
         if approvals.isEmpty, phase == .waitingForUser { setPhase(.running) }
         switch decision {
@@ -212,10 +258,13 @@ public final class SessionController: Identifiable {
     }
 
     public func update(settings: AgentSettings) {
+        var settings = settings
+        settings.mode = settings.mode.supported(by: meta.agent)
         guard settings != meta.settings else { return }
         meta.settings = settings
         notifyChange()
-        Task { await agent?.update(settings: settings) }
+        let effective = resolveSettings?(meta) ?? settings
+        Task { await agent?.update(settings: effective) }
     }
 
     /// Retains the app conversation, draft and worktree, but never reuses another provider's resume ID.
@@ -226,6 +275,7 @@ public final class SessionController: Identifiable {
         if meta.agentTask != nil { meta.agentHandle = ProjectChat.handle(for: meta) }
         meta.previousProviderCostUSD = meta.totalCostUSD
         meta.agent = kind
+        meta.mode = meta.mode.supported(by: kind)
         meta.conversationID = nil
         meta.model = nil; meta.effort = nil; meta.serviceTier = nil
         meta.needsProviderContext = hasStarted ? true : nil
@@ -312,10 +362,15 @@ public final class SessionController: Identifiable {
         if isBusy { disconnectsWhenIdle = true } else { disconnect() }
     }
 
-    private func connectedAgent() async throws -> any AgentSession {
-        if let agent { return agent }
+    private func connectedAgent(refreshSettings: Bool) async throws -> any AgentSession {
+        if let agent {
+            if refreshSettings, let resolveSettings { await agent.update(settings: resolveSettings(meta)) }
+            return agent
+        }
         let epoch = connectionEpoch
-        let agent = try await makeAgent(meta)
+        var launchMeta = meta
+        if let resolveSettings { launchMeta.settings = resolveSettings(meta) }
+        let agent = try await makeAgent(launchMeta)
         guard epoch == connectionEpoch, !Task.isCancelled else {
             await agent.shutdown()
             throw CancellationError()
@@ -440,6 +495,12 @@ public final class SessionController: Identifiable {
     }
 
     private func finishTurn(_ summary: TurnSummary) {
+        var summary = summary
+        var usage = summary.usage ?? TurnUsage(agent: meta.agent)
+        usage.conversationID = meta.conversationID
+        usage.model = reportedModel ?? (resolveSettings?(meta) ?? meta.settings).model
+        for index in usage.models.indices where usage.models[index].model == nil { usage.models[index].model = usage.model }
+        summary.usage = usage
         clearRetryNotice()
         // A stopped or failed turn won't report on its open tools again. After a completed one they
         // are background work that really is still running, such as a sub-agent or a server.

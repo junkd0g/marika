@@ -14,10 +14,18 @@ public actor CodexConnection {
         case exited(status: Int32, stderrTail: String)
     }
 
+    struct RPCError: LocalizedError {
+        let code: Int?
+        let message: String
+        var errorDescription: String? { message }
+    }
+
     /// Long enough for MCP servers to start, short enough that a wedged server can't hang the app.
     public static let defaultTimeout: Duration = .seconds(60)
 
     private let process: LineProcess
+    private let serverName: String
+    private let versionedFrames: Bool
     private var nextID: Int64 = 1
     private var waiters: [Int64: CheckedContinuation<JSONValue, Error>] = [:]
     private var readTask: Task<Void, Never>?
@@ -26,12 +34,16 @@ public actor CodexConnection {
     private let inbound: Inbound
 
     init(
-        executable: URL, environment: [String: String], workingDirectory: URL, arguments: [String] = [], appendServerArgument: Bool = true, inbound: @escaping Inbound
+        executable: URL, environment: [String: String], workingDirectory: URL, arguments: [String] = [],
+        appendServerArgument: Bool = true, serverName: String = "Codex", versionedFrames: Bool = false,
+        inbound: @escaping Inbound
     ) {
         process = LineProcess(
             executable: executable, arguments: arguments + (appendServerArgument ? ["app-server"] : []), environment: environment,
             workingDirectory: workingDirectory)
         self.inbound = inbound
+        self.serverName = serverName
+        self.versionedFrames = versionedFrames
     }
 
     func start() throws {
@@ -63,7 +75,7 @@ public actor CodexConnection {
         _ method: String, _ params: JSONValue = [:], timeout: Duration = CodexConnection.defaultTimeout
     ) async throws -> JSONValue {
         guard !hasExited else {
-            throw AgentError.protocolError(exitReason ?? "Codex is not running.")
+            throw AgentError.protocolError(exitReason ?? "\(serverName) is not running.")
         }
         let id = nextID
         nextID += 1
@@ -79,7 +91,7 @@ public actor CodexConnection {
     }
 
     private func expire(_ id: Int64, method: String) {
-        waiters.removeValue(forKey: id)?.resume(throwing: AgentError.timedOut("Codex didn't answer \(method) in time."))
+        waiters.removeValue(forKey: id)?.resume(throwing: AgentError.timedOut("\(serverName) didn't answer \(method) in time."))
     }
 
     func notify(_ method: String, _ params: JSONValue) {
@@ -109,7 +121,12 @@ public actor CodexConnection {
     }
 
     private func write(_ message: JSONValue) {
-        guard let data = try? message.serialized() else { return }
+        var frame = message
+        if versionedFrames, var fields = message.object {
+            fields["jsonrpc"] = "2.0"
+            frame = .object(fields)
+        }
+        guard let data = try? frame.serialized() else { return }
         process.write(data)
     }
 
@@ -121,9 +138,9 @@ public actor CodexConnection {
         case .exited(let status, let stderrTail):
             hasExited = true
             let detail = stderrTail.split(separator: "\n").last.map(String.init)
-            exitReason = detail.map { "Codex exited: \($0)" } ?? "Codex exited (status \(status))."
+            exitReason = detail.map { "\(serverName) exited: \($0)" } ?? "\(serverName) exited (status \(status))."
             for waiter in waiters.values {
-                waiter.resume(throwing: AgentError.protocolError(exitReason ?? "Codex exited."))
+                waiter.resume(throwing: AgentError.protocolError(exitReason ?? "\(serverName) exited."))
             }
             waiters.removeAll()
             await inbound(.exited(status: status, stderrTail: stderrTail))
@@ -140,7 +157,9 @@ public actor CodexConnection {
             }
         } else if let id = message["id"]?.int.map(Int64.init), let waiter = waiters.removeValue(forKey: id) {
             if let error = message["error"] {
-                waiter.resume(throwing: AgentError.protocolError(error["message"]?.string ?? "Codex rejected the request."))
+                let message = error["message"]?.string ?? "\(serverName) rejected the request."
+                if versionedFrames { waiter.resume(throwing: RPCError(code: error["code"]?.int, message: message)) }
+                else { waiter.resume(throwing: AgentError.protocolError(message)) }
             } else {
                 waiter.resume(returning: message["result"] ?? .null)
             }

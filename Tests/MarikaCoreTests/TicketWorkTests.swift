@@ -45,6 +45,21 @@ struct TicketWorkTests {
         #expect(task.ticketID == nil)
     }
 
+    @Test func pullRequestPrefillsShareableEvidenceWithoutCopyingTranscriptOrCheckLogs() throws {
+        let (ticket, _, _, summary) = try fixture()
+        let verification = TaskVerificationRecord(command: "swift test", output: "private log output", succeeded: true)
+        let result = TicketWork.Result(summary: summary, verification: verification)
+        let branch = PullRequestBranch(origin: "https://github.com/team/repo", source: "fix/setup", target: "main",
+                                       head: "head", base: "base", targets: ["main"], files: ["Sources/Welcome.swift"])
+        let draft = TicketPullRequestText(ticket: ticket, branch: branch, result: result)
+        let link = TicketLink.url(for: ticket.id)
+        #expect(draft.title == "WORK-1: Fix the welcome screen")
+        #expect(draft.body.contains(link.absoluteString) && TicketLink.ticketID(link) == ticket.id)
+        #expect(draft.body.contains("Sources/Welcome.swift") && draft.body.contains("swift test") && draft.body.contains("Passed"))
+        #expect(!draft.body.contains("private log output") && !draft.body.contains(ticket.body))
+        #expect(TicketLink.ticketID(link.appendingPathComponent("extra")) == nil)
+    }
+
     @Test func onlySelectedNotesEnterThePromptAndDigestIgnoresSelectionOrder() throws {
         var ticket = SpaceTicket(key: "WORK-1", title: "Improve setup")
         ticket.body = "## Acceptance criteria\nShow the next action."

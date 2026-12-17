@@ -15,7 +15,7 @@ public struct WelcomeChecklist: Equatable, Sendable {
                 credentialConfigured: agent != .claude || claudeCredentialConfigured).account == .complete
         }
         guard !ready(selected) else { return nil }
-        return AgentKind.allCases.first { $0 != selected && ready($0) }
+        return AgentKind.availableProviders.first { $0 != selected && ready($0) }
     }
 
     public init(status: AgentStatus?, hasProject: Bool, credentialConfigured: Bool = true) {

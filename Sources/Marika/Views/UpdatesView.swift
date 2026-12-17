@@ -5,6 +5,8 @@ import SwiftUI
 struct UpdatesView: View {
     @Environment(AppModel.self) private var model
     @State private var showsInstalledNotes = false
+    @State private var copied = false
+    private let buildInfo = MarikaBuildInfo()
 
     private var updates: AppUpdates { model.updates }
 
@@ -12,11 +14,7 @@ struct UpdatesView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Image(systemName: "arrow.down.app").font(.system(size: 28, weight: .light)).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Marika").font(.system(size: 21, weight: .semibold))
-                    Text("Version \(updates.installedVersion) · Build \(updates.installedBuild)")
-                        .font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
-                }
+                Text("Marika").font(.system(size: 21, weight: .semibold))
                 Spacer()
                 Button("Check for Updates") { Task { await updates.check() } }
                     .disabled(updates.status == .checking)
@@ -24,6 +22,21 @@ struct UpdatesView: View {
                         .background(DebugViewMarker(name: "updates-check"))
                     #endif
             }.padding(22)
+            HStack(spacing: 12) {
+                versionCard("Installed", version: buildInfo.version,
+                            detail: [buildInfo.build.map { "Build \($0)" }, buildInfo.channel.capitalized].compactMap { $0 }.joined(separator: " · "))
+                if let release = updates.release {
+                    versionCard(updates.status == .available ? "Available" : "Latest published",
+                                version: release.version.display, detail: "Public release · Build number unavailable")
+                } else {
+                    versionCard("Available", version: "—", detail: updates.status == .noReleases ? "No stable release published" : "Check for updates")
+                }
+            }.padding(.horizontal, 22).padding(.bottom, 12)
+            HStack {
+                Button("Copy Build Info", systemImage: "doc.on.doc") { copied = buildInfo.copy() }
+                    .buttonStyle(WorkspaceButtonStyle(compact: true))
+                if copied { Text("Copied").font(.caption).foregroundStyle(.secondary) }
+            }.padding(.horizontal, 22).padding(.bottom, 18)
             HStack(alignment: .top, spacing: 10) {
                 if updates.status == .checking { ProgressView().controlSize(.small) }
                 else { Image(systemName: statusSymbol).foregroundStyle(updates.status == .failed ? Theme.attention : .secondary) }
@@ -76,13 +89,25 @@ struct UpdatesView: View {
         #endif
     }
 
+    private func versionCard(_ title: String, version: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text(version).font(.title2.weight(.semibold)).textSelection(.enabled)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(title == "Available" && updates.status == .available ? Theme.action.opacity(0.08) : Theme.surface,
+                    in: RoundedRectangle(cornerRadius: 9))
+    }
+
     private var statusTitle: String {
         switch updates.status {
         case .idle: "Check for a newer version of Marika."
         case .checking: "Checking for updates…"
         case .current: "You're up to date."
         case .available: "Marika \(updates.release?.version.display ?? "") is available."
-        case .noReleases: "No releases have been published yet."
+        case .noReleases: "No stable release has been published yet."
         case .failed: "Couldn't check for updates."
         }
     }

@@ -1,19 +1,14 @@
 import MarikaCore
 import SwiftUI
 
-/// A run of tool calls and reasoning. Stays open while the agent works, and folds into a
-/// one-line summary afterwards so the conversation stays readable.
+/// Tool details remain available beside the answer while the agent works.
 struct ActivityGroup: View {
     @Environment(AppModel.self) private var model
     let items: [TranscriptItem]
     let children: [String: [TranscriptItem]]
     let projectID: UUID
     let isLive: Bool
-
-    @State private var userExpanded: Bool?
-
-    private var isCollapsible: Bool { items.count > 2 }
-    private var isExpanded: Bool { userExpanded ?? (isLive || !isCollapsible) }
+    @State private var isExpanded = false
 
     /// e.g. "Read 3 files, edited 1 file, ran 2 commands".
     private var summary: String {
@@ -67,23 +62,22 @@ struct ActivityGroup: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if isCollapsible {
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) { userExpanded = !isExpanded }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        Text(summary)
-                    }
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .contentShape(Rectangle())
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    Text("Activity · \(items.count) \(items.count == 1 ? "step" : "steps")")
                 }
-                .buttonStyle(.plain)
-                .padding(.bottom, isExpanded ? 3 : 0)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(summary)
+            .padding(.bottom, isExpanded ? 3 : 0)
             if isExpanded {
                 ForEach(items) { item in
                     switch item.content {

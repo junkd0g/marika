@@ -28,7 +28,7 @@ struct ProjectQAView: View {
                 HStack(spacing: 0) {
                     if geometry.size.width >= 650, qa.section != "Release" { sidebar.frame(width: 205); Divider() }
                     Group {
-                        if qa.section == "Release" { QAReleaseView(qa: qa) }
+                        if qa.section == "Release" { QAReleaseView(project: project, qa: qa) }
                         else if qa.section == "Runs", let run = qa.selectedRun {
                             QARunView(project: project, qa: qa, runID: run.id)
                         } else if qa.section == "Cases", let test = qa.selectedCase {

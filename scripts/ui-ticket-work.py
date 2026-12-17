@@ -66,12 +66,27 @@ assert saved['work'][-1]['result']['verification']['succeeded'], saved
 run('accept', [s('wait', seconds=1), s('agentsMock', seconds=600), s('size', width=1100, height=800),
     s('clickMarker', name='space-ticket-' + ticket), s('ticketWorkTest', phase='restored'),
     s('clickMarker', name='ticket-work-open-agent'), s('assertMarker', name='workspace-header'),
-    s('assertMarker', name='task-results-ticket'), s('clickMarker', name='task-results-ticket'),
+    s('assertMarker', name='task-results-ticket'), s('clickMarker', name='task-results-ticket', scroll=True),
     s('assertMarker', name='space-ticket-editor'), s('clickMarker', name='ticket-work-accept', scroll=True),
     s('assertMarker', name='ticket-work-accepted'), s('ticketWorkTest', phase='accepted'),
     s('shot', path=str(root / 'accepted-dark.png'), sheet=True), s('appearance', dark=False),
     s('shot', path=str(root / 'accepted-light.png'), sheet=True), s('clickMarker', name='space-ticket-done'), s('quit')])
-run('restart', [s('wait', seconds=1), s('agentsMock'), s('ticketWorkTest', phase='accepted'), s('quit')])
+def git(*args):
+    subprocess.run(['git', '-C', str(project), *args], check=True, stdout=subprocess.DEVNULL)
+
+git('remote', 'add', 'origin', 'https://github.com/example/ticket-work-fixture')
+git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+git('checkout', '-qb', 'fix/welcome')
+git('add', '--', 'README.md')
+git('-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'Reviewed welcome change')
+
+run('restart', [s('wait', seconds=1), s('agentsMock'), s('ticketWorkTest', phase='accepted'),
+    s('ticketWorkTest', phase='pr-preview'), s('clickMarker', name='space-ticket-' + ticket),
+    s('clickMarker', name='ticket-prepare-pr', scroll=True), s('assertMarker', name='ticket-pr-draft'),
+    s('assertMarker', name='ticket-pr-title'), s('clickMarker', name='ticket-pr-close'),
+    s('assertMarker', name='ticket-pr-draft', present=False), s('quit')])
+assert not json.loads((data / 'workspace.json').read_text())['spaces'][0]['tickets'][0]['work'][-1].get('pullRequest')
 run('isolated-and-resume', [s('wait', seconds=1), s('agentsMock', seconds=600), s('ticketWorkTest', phase='isolated'),
     s('ticketWorkTest', phase='resume'), s('quit')])
 resumed = json.loads((data / 'workspace.json').read_text())['spaces'][0]['tickets'][0]

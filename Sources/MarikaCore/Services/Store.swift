@@ -8,6 +8,7 @@ public struct StoreError: LocalizedError, Sendable {
 /// Atomic local storage with a last known good backup. Corrupt data is never replaced silently.
 public actor Store {
     public nonisolated let images: ImageAttachments
+    public nonisolated let ticketMedia: TicketMediaStorage
     public nonisolated let root: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
@@ -17,6 +18,7 @@ public actor Store {
     public init(root: URL = Store.defaultRoot) {
         self.root = root
         images = ImageAttachments(directory: root.appendingPathComponent("attachments", isDirectory: true))
+        ticketMedia = TicketMediaStorage(directory: root.appendingPathComponent("ticket-media", isDirectory: true))
         encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
@@ -54,6 +56,22 @@ public actor Store {
     public func save(_ workspace: Workspace) throws { try write(workspace, to: workspaceURL) }
     public func loadTranscript(_ id: UUID) throws -> [TranscriptItem] { try read(transcriptURL(id), default: []) }
     public func saveTranscript(_ items: [TranscriptItem], for id: UUID) throws { try write(items, to: transcriptURL(id)) }
+
+    /// Build local history off the main actor, preferring unsaved live results. No provider calls.
+    public func usageHistory(in workspace: Workspace, liveTranscripts: [UUID: [TranscriptItem]] = [:]) async throws -> UsageHistory {
+        var history = UsageHistory()
+        for session in workspace.sessions {
+            try Task.checkCancellation()
+            await Task.yield()
+            do {
+                let items = try liveTranscripts[session.id] ?? loadTranscript(session.id)
+                history.records += UsageHistory.records(session: session, items: items)
+            } catch {
+                history.unreadableConversations += 1
+            }
+        }
+        return history
+    }
 
     /// Search stays local and uses live buffers in preference to older saved transcripts.
     /// Reading a backup here is deliberately read-only; browsing history must not repair files.

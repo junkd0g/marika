@@ -3,6 +3,7 @@ import MarikaCore
 import SwiftUI
 
 struct QAReleaseView: View {
+    let project: Project
     @Bindable var qa: QAWorkspace
     @State private var snapshot: VerificationSnapshot?
     @State private var checking = false
@@ -52,6 +53,7 @@ struct QAReleaseView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
+                ReleaseCenterView(project: project)
                 if entries.isEmpty {
                     ContentUnavailableView("No configured cases", systemImage: "checklist",
                         description: Text("Create a QA case to track release coverage."))

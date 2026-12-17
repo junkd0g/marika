@@ -80,6 +80,8 @@ public struct DesignTicketDraft: Identifiable, Sendable {
     public var title: String
     public var requirements: String
     public var acceptance: String
+    public var previewAddress = ""
+    public var checkpointSelector = "main"
     public init(projectID: UUID, document: DesignDocument, selection: Set<UUID>) throws {
         let nodes = document.nodes.filter { selection.contains($0.id) && !$0.isHidden }
         guard !nodes.isEmpty else { throw TicketWorkError("Select at least one design element first.") }
@@ -104,9 +106,33 @@ extension Workspace {
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !draft.acceptance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               draft.body.count <= 24_000 else { throw TicketWorkError("Add a title and acceptance criteria, and keep the ticket below 24,000 characters.") }
+        var visualCase: QACase?
+        let address = draft.previewAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !address.isEmpty {
+            let url = try BrowserAddress.resolve(address, projectRoot: project.url)
+            let selector = draft.checkpointSelector.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (project.qa?.cases.count ?? 0) < 500, !selector.isEmpty else {
+                throw TicketWorkError("Enter a CSS selector for the preview and make room for a QA case.")
+            }
+            let navigate = QAAction(.navigate, value: url.absoluteString)
+            let checkpoint = QAAction(.assertVisible, selector: selector)
+            var test = QACase(title: "Visual review · " + title, requirement: String(draft.body.prefix(12_000)),
+                             preconditions: "Start the project preview. Capture and approve a baseline at the intended viewport.",
+                             steps: [.init(action: navigate.description, expected: "The preview loads", automation: navigate),
+                                     .init(action: checkpoint.description, expected: "The design checkpoint is visible", automation: checkpoint)])
+            test.designIDs = draft.source.elementIDs
+            try test.validate()
+            visualCase = test
+        }
         guard let ticket = createTicket(in: spaceID) else { throw TicketWorkError("The project's space is unavailable.") }
         updateTicket(ticket.id, in: spaceID) {
             $0.title = title; $0.body = draft.body; $0.projectID = project.id; $0.kind = .feature; $0.designSource = draft.source
+        }
+        if var visualCase, let index = projects.firstIndex(where: { $0.id == project.id }) {
+            var qa = projects[index].qa ?? QAProject()
+            visualCase.ticketID = ticket.id
+            qa.cases.append(visualCase)
+            projects[index].qa = qa
         }
         return spaces.first { $0.id == spaceID }!.tickets.first { $0.id == ticket.id }!
     }

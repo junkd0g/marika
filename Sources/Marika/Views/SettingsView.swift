@@ -2,18 +2,36 @@ import MarikaCore
 import SwiftUI
 
 struct SettingsView: View {
+    private enum Tab: String { case agents, models, general, editor, updates, pocket }
+    @State private var tab: Tab = .agents
+
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             AgentsSettings()
                 .tabItem { Label("Agents", systemImage: "person.2") }
+                .tag(Tab.agents)
+            ModelSettingsView()
+                .tabItem { Label("Models", systemImage: "cpu") }
+                .tag(Tab.models)
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(Tab.general)
+            PocketSettingsView()
+                .tabItem { Label("Pocket", systemImage: "iphone") }
+                .tag(Tab.pocket)
             EditorSettingsView()
                 .tabItem { Label("Editor", systemImage: "textformat.size") }
+                .tag(Tab.editor)
             UpdatesView().frame(height: 480)
                 .tabItem { Label("Updates", systemImage: "arrow.down.app") }
+                .tag(Tab.updates)
         }
         .frame(width: 540)
+        #if DEBUG
+            .onAppear {
+                if let value = DebugFixtureSettings.value("MARIKA_SETTINGS_TAB"), let selected = Tab(rawValue: value) { tab = selected }
+            }
+        #endif
     }
 }
 
@@ -32,6 +50,7 @@ private struct AgentsSettings: View {
 
     var body: some View {
         Form {
+            #if !MARIKA_APP_STORE
             Section {
                 AgentRow(
                     agent: .claude,
@@ -71,20 +90,37 @@ private struct AgentsSettings: View {
             } header: {
                 Text(AgentKind.claude.displayName)
             }
+            #endif
 
             Section {
+                #if MARIKA_APP_STORE
+                AgentRow(agent: .codex, installHint: nil, detail: "Codex is included. Sign in with OpenAI in your browser to use AI features.")
+                StoreSharingControl()
+                #else
                 AgentRow(
                     agent: .codex,
                     installHint: "brew install --cask codex",
                     detail: "Runs Codex on your Mac, from the ChatGPT desktop app or a separate install. Sign-in happens in Codex, so your ChatGPT plan works without Marika ever seeing your credentials.")
+                #endif
             } header: {
                 Text(AgentKind.codex.displayName)
             }
+            #if !MARIKA_APP_STORE
+            Section {
+                AgentRow(agent: .gemini, installHint: nil,
+                         detail: "Uses Google’s Antigravity CLI for Gemini models. Sign in through the CLI to use the models on your Google account.")
+                if model.statuses[.gemini]?.readiness != .ready {
+                    Link("Install Antigravity CLI ↗", destination: GeminiCLI.installURL)
+                }
+            } header: {
+                Text(AgentKind.gemini.displayName)
+            }
+            #endif
         }
         .formStyle(.grouped)
         .frame(height: 430)
         .task {
-            if model.workspace.preferences.claudeBilling == .apiKey {
+            if AgentKind.availableProviders.contains(.claude), model.workspace.preferences.claudeBilling == .apiKey {
                 hasStoredKey = Keychain.read(account: Keychain.anthropicAPIKey) != nil
             }
         }
@@ -94,7 +130,7 @@ private struct AgentsSettings: View {
 private struct AgentRow: View {
     @Environment(AppModel.self) private var model
     let agent: AgentKind
-    let installHint: String
+    let installHint: String?
     let detail: LocalizedStringKey
 
     private var status: AgentStatus { model.statuses[agent] ?? AgentStatus() }
@@ -112,7 +148,7 @@ private struct AgentRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if status.readiness == .notInstalled {
+            if status.readiness == .notInstalled, let installHint {
                 HStack {
                     Text(installHint)
                         .font(Theme.codeSmall)
@@ -151,10 +187,10 @@ private struct GeneralSettings: View {
             Picker(
                 "Approvals",
                 selection: Binding(
-                    get: { model.workspace.preferences.defaultMode },
+                    get: { model.workspace.preferences.defaultMode.supported(by: model.workspace.preferences.defaultAgent) },
                     set: { value in model.setPreferences { $0.defaultMode = value } })
             ) {
-                ForEach(ApprovalMode.allCases.filter { $0 != .bypass }) { mode in
+                ForEach(model.workspace.preferences.defaultAgent.approvalModes.filter { $0 != .bypass }) { mode in
                     Text(mode.title(for: model.workspace.preferences.defaultAgent)).tag(mode)
                 }
             }

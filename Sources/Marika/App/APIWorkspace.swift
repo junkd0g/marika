@@ -40,6 +40,18 @@ import Observation
         selectedRequestID = endpoint.id
     }
 
+    func add(_ endpoint: APIEndpoint, to project: Project, model: AppModel) throws {
+        guard let current = model.project(id: project.id), endpoint.manualID != nil else {
+            throw AgentError.launchFailed("The project is unavailable.")
+        }
+        let draft = APIRequestDraft(endpoint: endpoint, baseURL: "")
+        let errors = draft.validationErrors
+        guard errors.isEmpty else { throw AgentError.launchFailed(errors.joined(separator: "\n")) }
+        model.updateProject(current.id) { $0.manualAPIRequests = ($0.manualAPIRequests ?? []) + [endpoint] }
+        filter = ""
+        select(endpoint, project: current)
+    }
+
     func hasChanges(_ id: String) -> Bool {
         guard let draft = drafts[id], let saved = savedDrafts[id] else { return false }
         return draft.hasRequestChanges(comparedTo: saved)
@@ -97,11 +109,11 @@ import Observation
             do {
                 let request = try draft.endpoint(from: endpoint)
                 let primary = try await APICollection.execute(request, base: draft.baseURL, headers: draft.headers, root: project.url, environment: environment)
-                result = RequestResult(endpointID: key, request: draft, primary: APIResponsePreview(output: primary), date: started)
+                result = RequestResult(endpointID: key, request: draft, primary: APIResponsePreview(output: primary, method: draft.method), date: started)
                 if compare {
                     do {
                         let other = try await APICollection.execute(request, base: draft.comparisonBaseURL, headers: draft.headers, root: project.url, environment: environment)
-                        result.comparison = APIResponsePreview(output: other)
+                        result.comparison = APIResponsePreview(output: other, method: draft.method)
                         result.difference = APICollection.differences(primary, other)
                     } catch { result.comparison = APIResponsePreview(error: error) }
                     result.comparisonTarget = draft.requestURL(base: draft.comparisonBaseURL)
@@ -158,8 +170,8 @@ import Observation
             let prompt = """
             Generate this project's API collection for Marika. Inspect the actual application entrypoints, mounted route prefixes, handlers, schemas and tests; use OpenAPI if available. Discover HTTP, GraphQL and gRPC. For GraphQL inspect runtime schema construction, resolvers and mounted endpoint as well as SDL; publish separate named queries and mutations with valid selection sets and sample variables. For gRPC inspect .proto definitions AND registered services, transitive imports, server bindings and Compose port mappings. Publish fully qualified RPC paths, sample protobuf JSON, protoFile and project-relative importPaths; use grpc:// for plaintext or grpcs:// for TLS. Use each service's target so mixed collections support different ports. Document streaming or subscription requirements. Include path/query parameters, safe example headers and request bodies. Cite a real project-relative source path and line on every endpoint. Use {placeholders} and notes for unresolved values and authentication. Never publish secret values. Inspect README, Compose, profiles, port mappings and startup configuration. Identify the file(s) and profiles for the whole runnable app and its dependencies and its host API address. If no usable Compose definition exists, create a dedicated compose.marika.yaml only if the repository supplies enough evidence to run the app. Explain missing prerequisites. Do not start services, send requests or change application code. Call project_publish_api to populate the API tab (batches if necessary). If there are no HTTP routes, publish an empty endpoints array and explain. Report what was discovered.
             """
-            let agent = try await model.launchAgent(in: project, agent: session.agent, settings: session.settings,
-                prompt: prompt, parentSessionID: session.id, isolated: false)
+            let agent = try await model.launchAgent(in: project, agent: session.agent, settings: session.workflowSettings,
+                prompt: prompt, parentSessionID: session.id, isolated: false, modelWorkflow: .apiDiscovery)
             model.updateProject(project.id) { $0.apiAgentID = agent.id }
         } catch { generatingError = error.localizedDescription }
     }

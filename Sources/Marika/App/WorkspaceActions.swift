@@ -8,7 +8,8 @@ extension AppModel {
     }
 
     var activeBrowser: BrowserWorkspace? {
-        guard let id = selectedSession?.projectID, commandPanel == .browser else { return nil }
+        guard let id = selectedSession?.projectID, commandPanel == .browser,
+              windows.owner(of: .browser, in: id).map({ $0 == windowID }) ?? true else { return nil }
         return projectRuntimeTools[id]?.browser
     }
 
@@ -24,12 +25,13 @@ extension AppModel {
         guard let current = self.project(id: project.id) else { return }
         if showProject { showsWelcome = false }
         if showProject { presentProjectSpace(current.spaceID) }
-        let conversation = workspace.chat(for: current.id) ?? newSession(in: current)
+        let conversation = rememberedChat(in: current) ?? workspace.chat(for: current.id) ?? newSession(in: current)
         selectedSessionID = conversation.id
-        showsInspector = current.layout?.showsInspector ?? true
+        showsInspector = layout(for: current.id).showsInspector
         rememberProjectConversation(conversation)
         rememberChat(conversation)
         if let tab { projectTabs[current.id] = tab }
+        else if projectTabs[current.id] == nil { projectTabs[current.id] = layout(for: current.id).panel }
         let saved = layout(for: current.id)
         let primary = projectTabs[current.id] ?? .conversation
         preparePanel(primary, for: current)
@@ -45,7 +47,10 @@ extension AppModel {
         case .design: _ = design(for: project)
         case .containers: _ = containers(for: project)
         case .qa: _ = qa(for: project)
-        case .conversation, .changes, .agents, .stats, .pipelines, .api, .research: break
+        case .devices: _ = devices(for: project)
+        case .iphone: _ = iPhoneApp(for: project)
+        case .hosting: _ = hosting(for: project)
+        case .conversation, .changes, .agents, .stats, .pipelines, .api, .research, .workflows: break
         }
     }
 
@@ -79,6 +84,7 @@ extension AppModel {
 
     var selectedProject: Project? { selectedSession.flatMap(project(for:)) }
     func design(for project: Project) -> DesignWorkspace {
+        if !isPrimaryWindow { return sharedModel.design(for: project) }
         if let existing = designs[project.id] { return existing }
         let editor = DesignWorkspace(document: self.project(id: project.id)?.design ?? DesignDocument())
         editor.onChange = { [weak self] document in
@@ -109,11 +115,15 @@ extension AppModel {
     }
     var worktreeService: AgentWorktrees { AgentWorktrees(directory: store.worktreesDirectory, environment: gitEnvironment) }
 
-    func layout(for id: UUID) -> ProjectLayout { project(id: id)?.layout ?? ProjectLayout() }
+    func layout(for id: UUID) -> ProjectLayout { windowLayouts[id] ?? project(id: id)?.layout ?? ProjectLayout() }
+    func saveWindowLayout(_ layout: ProjectLayout, for id: UUID) {
+        if isPrimaryWindow { updateProject(id) { $0.layout = layout } }
+        else { windowLayouts[id] = layout }
+    }
     func updateLayout(_ layout: ProjectLayout, for id: UUID) {
         var layout = layout
         layout.normalizeTabs()
-        updateProject(id) { $0.layout = layout }
+        saveWindowLayout(layout, for: id)
         projectTabs[id] = layout.panel
     }
     func setSplit(_ secondary: ProjectPanel?, stacked: Bool? = nil) {
@@ -170,6 +180,7 @@ extension AppModel {
         selectProjectTab(saved.panel)
     }
     func preview(for project: Project) -> ProjectPreview {
+        if !isPrimaryWindow { return sharedModel.preview(for: project) }
         if let preview = projectRuntimeTools[project.id]?.preview { return preview }
         let preview = ProjectPreview()
         preview.onReady = { [weak self] url in
@@ -181,7 +192,8 @@ extension AppModel {
                 return
             }
             self.browser(for: current).navigate(url.absoluteString)
-            if self.selectedProject?.id == project.id { self.switchPanel(.browser) }
+            let window = self.windowModel(for: project.id)
+            if window.selectedProject?.id == project.id { window.switchPanel(.browser) }
         }
         runtimeTools(for: project.id).preview = preview
         return preview
@@ -193,8 +205,8 @@ extension AppModel {
     func runPipeline(_ job: PipelineJob, project: Project, image: String) {
         let runner = projectRuntimeTools[project.id]?.pipeline ?? ProjectPipelineRunner()
         runtimeTools(for: project.id).pipeline = runner
-        runner.onFinish = { [weak self] result in
-            self?.updateProject(project.id) { current in
+        runner.onFinish = { [weak owner = sharedModel] result in
+            owner?.updateProject(project.id) { current in
                 current.pipelineRuns = Array(((current.pipelineRuns ?? []) + [result]).suffix(12))
             }
         }

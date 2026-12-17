@@ -4,16 +4,54 @@ import SwiftUI
 /// The workspace supplies its own tabs and controls. NavigationSplitView can recreate
 /// an empty native toolbar during layout/full-screen changes, so keep it hidden.
 struct WorkspaceWindowChrome: NSViewRepresentable {
-    func makeNSView(context: Context) -> ChromeView { ChromeView() }
+    let model: AppModel
+    func makeNSView(context: Context) -> ChromeView { ChromeView(model: model) }
     func updateNSView(_ view: ChromeView, context: Context) { view.apply() }
     static func dismantleNSView(_ view: ChromeView, coordinator: ()) { view.stopObserving() }
 
     final class ChromeView: NSView {
+        private weak var model: AppModel?
+        private weak var attachedWindow: NSWindow?
         private var observers: [NSObjectProtocol] = []
+
+        init(model: AppModel) {
+            self.model = model
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stopObserving()
             guard let window else { return }
+            attachedWindow = window
+            // Joining a tab group can hide the second window from the other display.
+            window.tabbingMode = .disallowed
+            if let model { model.windows.attach(window, to: model) }
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if let self, let window = self.attachedWindow, let model = self.model {
+                        model.windows.attach(window, to: model)
+                        model.windows.didFocus(window)
+                    }
+                }
+            })
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if let self, let window = self.attachedWindow { self.model?.windows.detach(window) }
+                }
+            })
+            for name in [NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didChangeScreenNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        if let self, let window = self.attachedWindow, let model = self.model {
+                            model.windows.savePlacement(of: model, in: window)
+                        }
+                    }
+                })
+            }
             for name in [NSWindow.didUpdateNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.apply() }
@@ -30,6 +68,8 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         func stopObserving() {
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
             observers.removeAll()
+            if let attachedWindow { model?.windows.detach(attachedWindow) }
+            attachedWindow = nil
         }
     }
 }

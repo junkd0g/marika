@@ -12,7 +12,7 @@ to reorder them; right-click a tab to duplicate, reload, or close other tabs. Co
 to open it in a background tab (add Shift to switch to it). The browser also supports downloads,
 file uploads, website dialogs, trackpad back/forward gestures, and WebKit's Inspect Element menu.
 
-Use **⌘L** for the address bar, **⌘T** for a new tab, **⌘W** to close it, **⇧⌘T** to reopen a closed
+Use **⌘L** for the address bar, **⌘T** for a new tab, **⌃⌘W** to close it, **⇧⌘T** to reopen a closed
 tab, **⌘R** to reload, **⌘F** to find on the page, **⌘D** to bookmark, and **⌘Y** for history.
 **⌘[ / ⌘]** go back/forward; **⇧⌘[ / ⇧⌘]** switch browser tabs. These shortcuts apply while
 the browser pane has focus. Zoom controls and bookmarks are also in the **•••** menu.
@@ -43,8 +43,11 @@ and switch tabs in the same browser you see. Agent access begins off and require
 **Agent access** in the bottom bar to turn it off or on for every tab in this project; the choice
 is saved across app restarts. The same switch is under **••• → Agent Access**. Each project has a separate, persistent WebKit
 profile: cookies and sign-ins survive restarts, along with open tabs, bookmarks and history.
-Agent access remains separate from signing in to a website. Turning it on does not resolve
-a website's password, passkey or account-verification errors.
+Agent navigation opens a background tab for its conversation and leaves the selected manual
+tab in place. Agent tabs show the current action. Choose **Take over** to pause access to that
+tab and use it yourself, then **Return to agent** when it can continue. Agents can view shared
+manual tabs and need their own tab to interact with a page. Browser action screenshots are
+available from the linked ticket and in its draft PR's evidence summary.
 
 ## Research
 
@@ -156,8 +159,8 @@ incomplete. Inventory line counts do not measure test coverage or code quality. 
 
 ## API collections and project environments
 
-Open **API** (⌘7) and choose **Generate collection** to have the current project agent read the
-routes, handlers, tests and startup files. Open **Source** on a request to inspect its implementation.
+Open **API Client** from the sidebar or with **⌘7**. Use **New request** to create an HTTP, GraphQL or gRPC request directly.
+Choose **Generate collection** to have the current project agent read the routes, handlers, tests and startup files. Requests you create yourself stay in the project when you regenerate its collection. Open **Source** on a request to inspect its implementation.
 The agent can publish HTTP requests, GraphQL queries and mutations, and gRPC methods in the same collection.
 Find requests by method, name or path in the sidebar; compact panes use a request picker.
 For HTTP, edit the base URL, method, path and query, headers or body, then **Send** (**⌘Return**).
@@ -165,9 +168,14 @@ For HTTP, edit the base URL, method, path and query, headers or body, then **Sen
 URL-encoded, and unresolved fields or an invalid destination are identified before Send becomes
 available. Saving keeps the path template and its entered values; navigation and search show
 the edited route, including saved changes after reopening.
-For GraphQL, edit the operation and its JSON variables. For gRPC, edit the protobuf JSON message and
-metadata. The client uses `grpcurl` with project proto files or server reflection. Use `grpc://`
-for plaintext and `grpcs://` for TLS.
+For GraphQL, edit the query or mutation and its JSON variables. Supply an **Operation name** when
+the document contains multiple operations. GraphQL errors appear in the response status even when
+the server returns HTTP 200.
+
+For unary gRPC, enter the server address and fully qualified RPC method, then edit the protobuf
+JSON message and metadata. Under **Schema**, choose a project-relative `.proto` file and any import directories.
+An empty file field uses server reflection. gRPC uses `grpcurl` on the Mac. Use `grpc://` for plaintext
+and `grpcs://` for TLS.
 Request code editors preserve literal quotes and dashes, with automatic text substitutions
 disabled. JSON bodies are checked before sending when the HTTP Content-Type is `application/json`
 or ends in `+json`, and for gRPC messages. Other HTTP payload formats remain available.
@@ -177,7 +185,7 @@ timing and a Copy button for the selected section. Text can also be selected and
 Tall windows keep the request form compact and give the extra height to the response. Drag the
 grip between them to resize, or use its accessibility increment/decrement actions.
 **History** lets you reopen recent responses with their timestamp, status and request URL.
-**View request** shows the exact saved destination, headers, body and GraphQL variables used
+**View saved request** shows the exact saved destination, headers, body and GraphQL variables used
 for that run. **Restore to editor** replaces the draft with that snapshot; **Undo restore** brings
 back the previous draft until you edit it again. Restoring does not save the request automatically.
 **Rerun** sends the selected run's request snapshot without replacing your current draft.

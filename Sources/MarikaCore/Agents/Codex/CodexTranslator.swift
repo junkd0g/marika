@@ -37,6 +37,8 @@ struct CodexTranslator {
     private var unclaimedSpawnRows: [String] = []
     private var openMessages: Set<String> = []
     private var shownError: String?
+    private var lastTokenTotal: ModelUsage?
+    private var turnTokenUsage: ModelUsage?
 
     init(workingDirectory: String) {
         self.workingDirectory = workingDirectory
@@ -69,6 +71,7 @@ struct CodexTranslator {
             return params["item"].map { itemCompleted($0, parent: parent, thread: thread, isChild: child) } ?? []
         case "turn/started":
             shownError = child ? shownError : nil
+            if !child { turnTokenUsage = nil }
             guard child, let thread else { return [] }
             let row = agentRow(for: thread)
             return row.isNew ? [.tool(agentCall(id: row.id, detail: "Sub-agent", parent: nil))] : []
@@ -79,9 +82,19 @@ struct CodexTranslator {
         case "turn/diff/updated":
             return [.filesChanged]
         case "thread/tokenUsage/updated":
-            guard !child, let usage = params["tokenUsage"], let limit = usage["modelContextWindow"]?.int,
-                let used = usage["last"]?["totalTokens"]?.int
-            else { return [] }
+            guard !child, let usage = params["tokenUsage"] else { return [] }
+            if let total = Self.tokenCounts(usage["total"]), let last = Self.tokenCounts(usage["last"]) {
+                let delta = lastTokenTotal.map { total.since($0) } ?? last
+                lastTokenTotal = total
+                let previous = turnTokenUsage
+                func sum(_ before: Int?, _ current: Int?) -> Int? {
+                    before == nil && current == nil ? nil : (before ?? 0) + (current ?? 0)
+                }
+                turnTokenUsage = ModelUsage(inputTokens: sum(previous?.inputTokens, delta.inputTokens),
+                    outputTokens: sum(previous?.outputTokens, delta.outputTokens),
+                    cachedInputTokens: sum(previous?.cachedInputTokens, delta.cachedInputTokens))
+            }
+            guard let limit = usage["modelContextWindow"]?.int, let used = usage["last"]?["totalTokens"]?.int else { return [] }
             return [.contextUsage(ContextUsage(usedTokens: used, maxTokens: limit))]
         case "account/rateLimits/updated":
             // Updates also arrive for other buckets, which must not replace the plan's own usage.
@@ -333,10 +346,19 @@ struct CodexTranslator {
             events.append(.notice(Self.notice(for: error)))
         }
         shownError = nil
-        events.append(
-            .turnFinished(
-                TurnSummary(outcome: outcome, durationMs: turn?["durationMs"]?.int, message: error?["message"]?.string)))
+        var summary = TurnSummary(outcome: outcome, durationMs: turn?["durationMs"]?.int,
+            inputTokens: turnTokenUsage?.inputTokens, outputTokens: turnTokenUsage?.outputTokens,
+            message: error?["message"]?.string)
+        summary.usage = TurnUsage(agent: .codex, models: turnTokenUsage.map { [$0] } ?? [])
+        events.append(.turnFinished(summary))
+        turnTokenUsage = nil
         return events
+    }
+
+    private static func tokenCounts(_ value: JSONValue?) -> ModelUsage? {
+        guard let value, value["inputTokens"]?.int != nil || value["outputTokens"]?.int != nil else { return nil }
+        return ModelUsage(inputTokens: value["inputTokens"]?.int, outputTokens: value["outputTokens"]?.int,
+                          cachedInputTokens: value["cachedInputTokens"]?.int)
     }
 
     private mutating func errorReported(_ params: JSONValue, isChild: Bool) -> [AgentEvent] {

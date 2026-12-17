@@ -5,8 +5,8 @@ extension AppModel {
     var toolEnvironment: [String: String] {
         var env = ProcessInfo.processInfo.environment.merging(gitEnvironment) { _, captured in captured }
         env["HOME"] = env["HOME"] ?? NSHomeDirectory()
-        var paths = [Bundle.main.resourceURL?.appendingPathComponent("Tools").path].compactMap { $0 }
-        #if DEBUG
+        var paths = [Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path]
+        #if DEBUG && !MARIKA_APP_STORE
             paths.append(URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".tools/bin").path)
         #endif
         paths += ["/opt/homebrew/bin", "/usr/local/bin", NSHomeDirectory() + "/go/bin"]

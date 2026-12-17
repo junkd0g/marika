@@ -1,14 +1,13 @@
-public let marikaCoreVersion = "0.1.0"
+public let marikaCoreVersion = "0.3.0"
 
 public let marikaReleaseNotes = """
 # What's new
 
-- Spaces in the sidebar group projects, with colors, icons, and remembered selections.
-- Open Code, Stats, Browser, and other project tools as tabs that can be closed and restored.
-- Refreshed project navigation and chat controls, with saved model, effort, and speed settings.
-- Project channels, agent conversations, mentions, and scheduled jobs.
-- Markdown Preview, Edit, and Split modes.
-- Move local files and folders to Trash while preserving unsaved drafts.
-- Search conversations across projects and jump directly to older messages.
-- Installed version, release notes, update checks, and support for signed in-app updates.
+- Follow agent replies as they stream, open tool activity in the reply card, and jump back to new replies from chat history.
+- Open a separate window from a Space or with Command-N. Reopened windows remember their display, size, and selected view.
+- Use compact Agent settings for model, reasoning, and speed, and find tools under Build, Preview, or Review.
+- Track usage over time, manage projects and pull requests across Git hosts, and follow resumable workflow runs.
+- Build native iPhone apps, use connected devices and simulators, and review agent work in QA.
+- Marika Pocket opens to Activity with live chats and approvals, shows connection status, and keeps local drafts.
+- Compare installed and available versions in Marika Updates and copy your build information.
 """

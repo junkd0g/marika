@@ -319,10 +319,11 @@ private struct ChatAvatar: View {
     let color: Color
 
     var body: some View {
-        Text(agent == .codex ? "Co" : "Cl").font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(agent == .codex ? Color.teal : Color.purple)
+        let tint: Color = switch agent { case .claude: .purple; case .codex: .teal; case .gemini: .blue }
+        Text(String(agent.shortName.prefix(2))).font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(tint)
             .frame(width: 30, height: 30)
-            .background((agent == .codex ? Color.teal : Color.purple).opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
             .overlay(alignment: .bottomTrailing) {
                 Circle().fill(color).frame(width: 7, height: 7).overlay(Circle().stroke(Theme.canvas, lineWidth: 1.5))
                     .offset(x: 2, y: 2)

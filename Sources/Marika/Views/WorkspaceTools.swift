@@ -119,6 +119,7 @@ struct CommandPaletteView: View {
         result.append(Action(id: "chat-history", title: "Search Chat History…", symbol: "text.magnifyingglass", shortcut: "⇧⌘H", run: { model.showsChatHistorySearch = true }))
         result.append(Action(id: "new-space", title: "New Space…", symbol: "square.stack.3d.up", shortcut: "", run: { model.showSpaceEditor() }))
         result.append(Action(id: "attention", title: "Needs attention", symbol: "tray", shortcut: "⇧⌘I", run: { model.openSpaceSection(.attention) }))
+        result.append(Action(id: "usage", title: "Usage Analytics", symbol: "chart.bar.xaxis", shortcut: "", run: { model.openSpaceSection(.usage) }))
         result += model.workspace.spaces.map { space in
             Action(id: "space-" + space.id.uuidString, title: "Switch to space: " + space.name, symbol: space.symbol, shortcut: "", run: { model.selectSpace(space.id) })
         }
@@ -138,7 +139,6 @@ struct CommandPaletteView: View {
                 }),
                 Action(id: "logs", title: "Preview Settings and Logs", symbol: "terminal", shortcut: "", run: { model.openPreviewSettings(for: project) }),
                 Action(id: "agent", title: "Launch Agent…", symbol: "person.badge.plus", shortcut: "⇧⌘N", run: { model.showAgents(launch: true) }),
-                Action(id: "compare", title: "Compare Claude and Codex", symbol: "arrow.triangle.branch", shortcut: "", run: { model.showResearchSection("Compare", project: project) }),
                 Action(id: "knowledge", title: "Project Knowledge", symbol: "books.vertical", shortcut: "", run: { model.showResearchSection("Knowledge", project: project) }),
                 Action(id: "deliverables", title: "Deliverables and Exports", symbol: "doc.richtext", shortcut: "", run: { model.showExperience("Artifacts", project: project) }),
                 Action(id: "connections", title: "Connections…", symbol: "point.3.connected.trianglepath.dotted", shortcut: "", run: { model.openProjectSettings(project, section: "MCP") }),
@@ -147,8 +147,11 @@ struct CommandPaletteView: View {
                 Action(id: "split", title: "Split with Code", symbol: "rectangle.split.2x1", shortcut: "⌥⌘\\", run: { model.setSplit(.code) }),
                 Action(id: "unsplit", title: "Close Split View", symbol: "rectangle", shortcut: "", run: { model.setSplit(nil) }),
             ]
+            if AgentKind.availableProviders.contains(.claude) {
+                result.append(Action(id: "compare", title: "Compare Claude and Codex", symbol: "arrow.triangle.branch", shortcut: "", run: { model.showResearchSection("Compare", project: project) }))
+            }
             result += ProjectPanel.allCases.map { panel in
-                Action(id: panel.rawValue, title: "Show " + panel.rawValue, symbol: "rectangle.on.rectangle", shortcut: "⌘" + panel.shortcut,
+                Action(id: panel.rawValue, title: "Show " + panel.rawValue, symbol: "rectangle.on.rectangle", shortcut: panel.shortcutLabel,
                        run: { model.switchPanel(panel) })
             }
         }

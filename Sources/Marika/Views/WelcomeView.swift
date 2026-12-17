@@ -3,7 +3,7 @@ import SwiftUI
 
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
-    @State private var selectedAgent: AgentKind = .claude
+    @State private var selectedAgent: AgentKind = AgentKind.availableProviders[0]
 
     private var agent: AgentKind { model.welcomeAgent }
     private var status: AgentStatus { model.statuses[agent] ?? AgentStatus() }
@@ -11,7 +11,11 @@ struct WelcomeView: View {
     private var usesAPIKey: Bool { agent == .claude && model.workspace.preferences.claudeBilling == .apiKey }
     private var signIn: AgentSignIn? { model.signIns[agent] }
     private var installURL: URL {
-        URL(string: agent == .codex ? "https://developers.openai.com/codex/cli" : "https://code.claude.com/docs/en/setup")!
+        switch agent {
+        case .claude: URL(string: "https://code.claude.com/docs/en/setup")!
+        case .codex: URL(string: "https://developers.openai.com/codex/cli")!
+        case .gemini: GeminiCLI.installURL
+        }
     }
 
     var body: some View {
@@ -80,7 +84,11 @@ struct WelcomeView: View {
                     VStack(spacing: 0) {
                         setupRow(1, title: "Agent installed", detail: installationDetail, state: checklist.installation) {
                             if checklist.installation == .pending {
+                                #if MARIKA_APP_STORE
+                                checkAgain
+                                #else
                                 Link("Install Guide ↗", destination: installURL).buttonStyle(WorkspaceButtonStyle(kind: .secondary))
+                                #endif
                             } else if checklist.installation == .needsAttention {
                                 checkAgain
                             }
@@ -129,6 +137,9 @@ struct WelcomeView: View {
                     .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
                     .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.hairline) }
 
+                    #if MARIKA_APP_STORE
+                    StoreSharingControl()
+                    #endif
                     HStack(alignment: .firstTextBaseline) {
                         Text(checklist.isReady ? "Everything is ready." : "\(checklist.completedSteps) of 3 setup steps complete")
                             .foregroundStyle(.secondary)
@@ -165,14 +176,15 @@ struct WelcomeView: View {
 
     private var installationDetail: String {
         #if MARIKA_APP_STORE
-        if checklist.installation == .complete { return "Codex is included in Marika." }
-        #endif
+        return "Codex is included in Marika."
+        #else
         return switch checklist.installation {
         case .complete: "\(agent.shortName) CLI found on your Mac."
         case .checking: "Looking for \(agent.shortName) on this Mac…"
         case .needsAttention: "Couldn't check the installation. Try again."
         default: "Install the \(agent.shortName) CLI, then check again."
         }
+        #endif
     }
 
     private var accountDetail: String {
@@ -181,11 +193,21 @@ struct WelcomeView: View {
         switch checklist.account {
         case .complete: return status.account ?? "\(agent.shortName) is connected and ready."
         case .checking: return "Checking your connection…"
-        case .blocked: return "Install \(agent.shortName) first."
+        case .blocked:
+            #if MARIKA_APP_STORE
+            return "Check the bundled Codex agent again."
+            #else
+            return "Install \(agent.shortName) first."
+            #endif
         case .needsAttention:
             if case .unavailable(let reason) = status.readiness { return reason }
             return "Couldn't check your account. Try again."
-        case .pending: return "\(usesAPIKey ? "Add your API key in Settings" : "Sign in through the official CLI"), then return here."
+        case .pending:
+            #if MARIKA_APP_STORE
+            return "Sign in with OpenAI in your browser, then return here."
+            #else
+            return "\(usesAPIKey ? "Add your API key in Settings" : "Sign in through the official CLI"), then return here."
+            #endif
         }
     }
 

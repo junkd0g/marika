@@ -183,7 +183,7 @@ import Observation
         } catch { self.error = error.localizedDescription }
     }
     func close() { isOpen = false; model?.editors[projectID]?.focusEditor() }
-    func openChat() { model?.openAgentChat(sessionID) }
+    func openChat() { model?.windowModel(for: projectID).openAgentChat(sessionID) }
 }
 
 extension AppModel {
@@ -192,7 +192,10 @@ extension AppModel {
               let workspace = controllers[sessionID]?.meta.agentTask?.workspace ?? session.agentTask?.workspace, workspace.status != .discarded else { return }
         let review: AgentReviewWorkspace
         if let existing = agentReviews[project.id], existing.sessionID == sessionID { review = existing; review.isOpen = true }
-        else { review = AgentReviewWorkspace(model: self, projectID: project.id, sessionID: sessionID); agentReviews[project.id] = review }
+        else {
+            review = AgentReviewWorkspace(model: sharedModel, projectID: project.id, sessionID: sessionID)
+            agentReviews[project.id] = review
+        }
         if selectedProject?.id != project.id { openProject(project) }
         switchPanel(.code)
         await review.refresh()

@@ -92,7 +92,8 @@ final class DesignCanvasModel {
 
     let editor: DesignWorkspace
     let projectID: UUID
-    @ObservationIgnored weak var app: AppModel?
+    @ObservationIgnored private weak var owner: AppModel?
+    var app: AppModel? { owner?.windowModel(for: projectID) }
 
     var tool = DesignTool.select
     var lastShape = DesignTool.rectangle
@@ -132,7 +133,9 @@ final class DesignCanvasModel {
     @ObservationIgnored private var layerSelectionAnchor: UUID?
 
     init(editor: DesignWorkspace, projectID: UUID, app: AppModel? = nil) {
-        self.editor = editor; self.projectID = projectID; self.app = app
+        self.editor = editor
+        self.projectID = projectID
+        self.owner = app?.sharedModel
     }
 
     // MARK: Derived state

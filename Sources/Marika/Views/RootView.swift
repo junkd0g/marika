@@ -54,6 +54,8 @@ struct RootView: View {
                     SpaceNotesView(spaceID: model.selectedSpace.id).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
                 } else if model.selectedSpace.section == .tickets {
                     SpaceTicketsView(spaceID: model.selectedSpace.id).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
+                } else if model.selectedSpace.section == .usage {
+                    UsageDashboardView().id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
                 } else if model.showsWelcome {
                     WelcomeView()
                 } else if let meta = model.selectedSession, let project = model.project(for: meta) {
@@ -80,7 +82,10 @@ struct RootView: View {
         .controlSize(.small)
         .tint(Theme.ink)
         .background(Theme.chrome)
-        .background(WorkspaceWindowChrome())
+        .background(WorkspaceWindowChrome(model: model))
+        .onChange(of: model.requiresWindowSelectionRepair) { _, needsRepair in
+            if needsRepair { model.restoreWindowSelection() }
+        }
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.workspaceLoadFailed else { return false }
             let folders = urls.filter { $0.hasDirectoryPath }
@@ -144,7 +149,7 @@ private struct ProjectWorkspaceView: View {
     let project: Project
 
     @State private var dragStart: Double?
-    @State private var dropEdge: ProjectSplitEdge?
+    @State private var tabDrop = WorkspaceTabDrop()
     @State private var inspectorPresented = false
 
     private var selectedTab: AppModel.ProjectTab { model.projectTabs[project.id] ?? .conversation }
@@ -166,11 +171,17 @@ private struct ProjectWorkspaceView: View {
                             ide: model.ide(for: project, editor: editor)),
                             panel: .code, size: geometry.size)
                     }
-                    if let browser = model.projectRuntimeTools[project.id]?.browser {
-                        place(ProjectBrowserView(browser: browser, project: project, isVisible: visible(.browser)), panel: .browser, size: geometry.size)
+                    if visible(.browser), let browser = model.projectRuntimeTools[project.id]?.browser {
+                        place(WorkspaceNativePane(panel: .browser, projectID: project.id) {
+                            ProjectBrowserView(browser: browser, project: project, isVisible: true)
+                        }, panel: .browser, size: geometry.size)
                     }
                     if visible(.changes) { place(ProjectChangesView(project: project), panel: .changes, size: geometry.size) }
-                    if let _ = model.projectRuntimeTools[project.id]?.terminal { place(ProjectTerminalView(project: project, isVisible: visible(.terminal)), panel: .terminal, size: geometry.size) }
+                    if visible(.terminal), model.projectRuntimeTools[project.id]?.terminal != nil {
+                        place(WorkspaceNativePane(panel: .terminal, projectID: project.id) {
+                            ProjectTerminalView(project: project, isVisible: true)
+                        }, panel: .terminal, size: geometry.size)
+                    }
                     if visible(.api) {
                         place(ProjectAPIView(project: project), panel: .api, size: geometry.size)
                     }
@@ -180,6 +191,14 @@ private struct ProjectWorkspaceView: View {
                     }
                     if visible(.pipelines) {
                         place(ProjectPipelinesView(project: project), panel: .pipelines, size: geometry.size)
+                    }
+                    if visible(.devices), let devices = model.projectRuntimeTools[project.id]?.devices {
+                        place(ProjectDevicesView(project: project, workspace: devices, isVisible: visible(.devices)), panel: .devices, size: geometry.size)
+                    }
+                    if visible(.workflows) { place(ProjectWorkflowsView(project: project), panel: .workflows, size: geometry.size) }
+                    if visible(.iphone) { place(ProjectIPhoneAppView(project: project, workspace: model.iPhoneApp(for: project)), panel: .iphone, size: geometry.size) }
+                    if visible(.hosting), let hosting = model.projectRuntimeTools[project.id]?.hosting {
+                        place(ProjectGitHostingView(project: project, workspace: hosting), panel: .hosting, size: geometry.size)
                     }
                     if visible(.design), let canvas = model.designCanvases[project.id] {
                         place(ProjectDesignView(project: project, canvas: canvas), panel: .design, size: geometry.size)
@@ -196,11 +215,10 @@ private struct ProjectWorkspaceView: View {
                     if arrangement.secondary != nil {
                         splitDivider(in: geometry.size)
                     }
-                    if let dropEdge { WorkspaceSplitPreview(edge: dropEdge) }
+                    if let edge = tabDrop.edge { WorkspaceSplitPreview(edge: edge) }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading).clipped()
-                .onDrop(of: [.marikaWorkspaceTab], delegate: WorkspaceTabDrop(projectID: project.id, size: geometry.size,
-                    edge: $dropEdge, split: model.splitProjectTab))
+                .background(WorkspaceTabDropArea(drop: tabDrop))
             }
             #if DEBUG
                 .background(DebugViewMarker(name: "workspace-content"))
@@ -208,20 +226,20 @@ private struct ProjectWorkspaceView: View {
             .workspaceInset()
         }
         .background(Theme.chrome)
-        .inspector(isPresented: $inspectorPresented) {
+        .inspector(isPresented: Binding(
+            get: { inspectorPresented },
+            set: { presented in
+                guard inspectorPresented != presented else { return }
+                inspectorPresented = presented
+                if inspectorEligible { model.showsInspector = presented }
+            }
+        )) {
             if let session = model.controllers[meta.id] {
                 ChangesInspector(session: session, project: project)
                     .inspectorColumnWidth(min: 260, ideal: 360, max: 620)
             }
         }
         .onChange(of: shouldPresentInspector, initial: true) { _, presented in inspectorPresented = presented }
-        .onChange(of: inspectorPresented) { _, presented in
-            if inspectorEligible {
-                if model.showsInspector != presented { model.showsInspector = presented }
-            } else if presented {
-                inspectorPresented = false
-            }
-        }
     }
 
     private var arrangement: ProjectLayout {
@@ -270,7 +288,7 @@ private struct ProjectWorkspaceView: View {
     }
 
     private var projectHeader: some View {
-        WorkspaceHeader(project: project, selection: selectedTab,
+        WorkspaceHeader(project: project, selection: selectedTab, tabDrop: tabDrop,
             activeAgents: model.sessions(in: project).filter { model.controllers[$0.id]?.isBusy == true }.count,
             select: model.switchPanel, launchAgent: { model.showAgents(for: project, launch: true) })
     }

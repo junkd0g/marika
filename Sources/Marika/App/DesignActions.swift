@@ -51,6 +51,8 @@ extension AppModel {
         var updated = workspace
         let ticket = try updated.createTicket(from: draft)
         editSpaceContent { $0 = updated }
+        let qa = projectRuntimeTools[draft.source.projectID]?.qa
+        if let data = updated.projects.first(where: { $0.id == draft.source.projectID })?.qa { qa?.data = data }
         guard await save() else {
             if let location = ticketLocation(ticket.id) {
                 editSpaceContent { workspace in
@@ -59,6 +61,8 @@ extension AppModel {
                     }
                 }
             }
+            if let qa { qa.data.cases.removeAll { $0.ticketID == ticket.id } }
+            else { updateProject(draft.source.projectID) { $0.qa?.cases.removeAll { $0.ticketID == ticket.id } } }
             throw DesignToolError("The ticket couldn't be saved. Your design and draft are kept.")
         }
         return ticket.id

@@ -5,6 +5,7 @@ extension AppModel {
     // MARK: Persistence
 
     func scheduleSave() {
+        if !isPrimaryWindow { sharedModel.scheduleSave(); return }
         // Coalesce changes without resetting the deadline: continuous edits or several
         // streaming agents must still reach disk while work is in progress.
         guard saveTask == nil else { return }
@@ -18,6 +19,7 @@ extension AppModel {
 
     @discardableResult
     func save() async -> Bool {
+        if !isPrimaryWindow { return await sharedModel.save() }
         guard isReady, !workspaceLoadFailed else { return false }
         // Serialize snapshots so an older write cannot finish after a newer one.
         while let active = activeSave {
@@ -63,6 +65,7 @@ extension AppModel {
     func showSavedData() { NSWorkspace.shared.activateFileViewerSelecting([store.root]) }
 
     func retryStorage() async {
+        if !isPrimaryWindow { await sharedModel.retryStorage(); return }
         if workspaceLoadFailed {
             isReady = false
             await bootstrap()
@@ -82,7 +85,12 @@ extension AppModel {
 
     @discardableResult
     func shutdown(saveChanges: Bool = true) async -> Bool {
+        pocket.stop()
         isShuttingDown = true
+        workflowServer?.stop(); workflowServer = nil
+        let workflows = Array(workflowTasks.values)
+        workflows.forEach { $0.cancel() }
+        for workflow in workflows { await workflow.value }
         for flow in signIns.values { flow.stopWaiting() }
         if workspaceLoadFailed { return true }
         for controller in controllers.values { dirtyTranscripts.insert(controller.id) }

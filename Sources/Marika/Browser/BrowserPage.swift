@@ -19,6 +19,7 @@ final class BrowserPage: NSObject, Identifiable, WKNavigationDelegate, WKUIDeleg
     var canGoBack = false
     var canGoForward = false
     var navigationError: String?
+    @ObservationIgnored private(set) var navigationRevision = 0
     var qaDiagnostics: [String] = []
     var isAnnotating = false
     var zoom = 1.0 {
@@ -109,6 +110,7 @@ final class BrowserPage: NSObject, Identifiable, WKNavigationDelegate, WKUIDeleg
     }
 
     func load(_ url: URL) {
+        navigationRevision += 1
         workspace?.onQAAction?(id, QAAction(.navigate, value: url.absoluteString))
         navigationError = nil
         self.url = url
@@ -167,6 +169,7 @@ final class BrowserPage: NSObject, Identifiable, WKNavigationDelegate, WKUIDeleg
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        navigationRevision += 1
         faviconTask?.cancel()
         favicon = nil
         navigationError = nil

@@ -24,8 +24,8 @@ import Observation
     init(projectID: UUID, app: AppModel, selection: Set<UUID> = []) {
         self.projectID = projectID; self.app = app
         let previous = app.project(id: projectID)?.designImport
-        let session = previous.flatMap { run in app.workspace.sessions.first { $0.id == run.sessionID } } ?? app.selectedSession
-        agent = previous?.agent ?? session?.agent ?? app.workspace.preferences.defaultAgent
+        let session = previous.flatMap { run in app.workspace.sessions.first { $0.id == run.sessionID } }
+        agent = previous?.agent ?? app.selectedSession?.agent ?? app.workspace.preferences.defaultAgent
         if session?.agent == agent { modelID = session?.model ?? "" }
         selected = Set(previous?.files.map(\.path) ?? [])
         if let project = app.project(id: projectID) {
@@ -43,7 +43,8 @@ import Observation
 
     var run: DesignImportRun? { app?.project(id: projectID)?.designImport }
     var controller: SessionController? { run.flatMap { app?.controllers[$0.sessionID] } }
-    var models: [ModelOption] { app?.capabilities[agent]?.models ?? [] }
+    var models: [ModelOption] { app?.capabilities[agent]?.models.filter { $0.id != "default" } ?? [] }
+    var defaultModelLabel: String { app?.defaultModelLabel(for: agent, workflow: .designImport) ?? "Provider default" }
     var visibleFiles: [DesignImportFile] { files.filter { filter.isEmpty || $0.path.localizedCaseInsensitiveContains(filter) } }
     var frameworks: String { Array(Set(files.filter { selected.contains($0.path) }.map(\.framework))).sorted().joined(separator: " · ") }
 

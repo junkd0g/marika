@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "marika-pocket-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "POCKET_ROOMS", "class_name": "PocketRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PocketRoom"] }],
+  "observability": { "enabled": false }
+}

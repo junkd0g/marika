@@ -4,10 +4,7 @@ import MarikaCore
 extension AppModel {
     func openSpaceSection(_ section: SpaceSection) {
         guard isReady else { return }
-        let id = selectedSpace.id
-        editSpaceContent { workspace in
-            if let index = workspace.spaces.firstIndex(where: { $0.id == id }) { workspace.spaces[index].section = section }
-        }
+        setSpaceSection(section, in: selectedSpace.id)
         showsWelcome = false
     }
     func note(_ id: UUID, in spaceID: UUID) -> SpaceNote? { workspace.spaces.first { $0.id == spaceID }?.notes.first { $0.id == id } }
@@ -35,6 +32,18 @@ extension AppModel {
     }
     func updateSpaceTicket(_ id: UUID, in spaceID: UUID, _ change: (inout SpaceTicket) -> Void) {
         _ = editSpaceContent { $0.updateTicket(id, in: spaceID, change: change) }
+    }
+    func attachTicketMedia(_ media: TicketMedia, to ticketID: UUID) async throws {
+        guard !isShuttingDown, let location = ticketLocation(ticketID) else {
+            await store.ticketMedia.discardPending(media)
+            throw TicketWorkError("This ticket is no longer available.")
+        }
+        updateSpaceTicket(ticketID, in: location.spaceID) { $0.media = ($0.media ?? []) + [media] }
+    }
+    func removeTicketMedia(_ mediaID: UUID, from ticketID: UUID) {
+        guard let location = ticketLocation(ticketID) else { return }
+        // A saved workspace backup may still reference the file.
+        updateSpaceTicket(ticketID, in: location.spaceID) { $0.media?.removeAll { $0.id == mediaID } }
     }
     func createNoteTicket(_ draft: NoteTicketDraft) async throws -> UUID {
         var updated = workspace

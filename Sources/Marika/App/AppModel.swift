@@ -2,48 +2,92 @@ import AppKit
 import MarikaCore
 import Observation
 
-/// App-wide state: projects, sessions, and what the installed agents can do.
+/// Navigation and presentation for one window, backed by shared workspace data and services.
 @MainActor
 @Observable
 final class AppModel {
     typealias ProjectTab = ProjectPanel
-    let updates = AppUpdates()
-    let signIns: [AgentKind: AgentSignIn] = [.claude: AgentSignIn(), .codex: AgentSignIn()]
+    var updates: AppUpdates { shared.updates }
+    var pocket: PocketWorkspace { shared.pocket }
+    var signIns: [AgentKind: AgentSignIn] { shared.signIns }
 
-    @ObservationIgnored let folderAccess = ProjectFolderAccess()
-    private(set) var workspace = Workspace()
-    private(set) var controllers: [UUID: SessionController] = [:]
-    private(set) var statuses: [AgentKind: AgentStatus] = [:]
-    private(set) var capabilities: [AgentKind: AgentCapabilities] = [:]
-    private(set) var rateLimits: [AgentKind: RateLimitSnapshot] = [:]
-    var isReady = false
-    private(set) var isRefreshingAgents = false
+    var folderAccess: ProjectFolderAccess { shared.folderAccess }
+    private(set) var workspace: Workspace {
+        get { shared.workspace }
+        set { shared.workspace = newValue }
+    }
+    private(set) var controllers: [UUID: SessionController] {
+        get { shared.controllers }
+        set { shared.controllers = newValue }
+    }
+    private(set) var statuses: [AgentKind: AgentStatus] {
+        get { shared.statuses }
+        set { shared.statuses = newValue }
+    }
+    private(set) var capabilities: [AgentKind: AgentCapabilities] {
+        get { shared.capabilities }
+        set { shared.capabilities = newValue }
+    }
+    private(set) var rateLimits: [AgentKind: RateLimitSnapshot] {
+        get { shared.rateLimits }
+        set { shared.rateLimits = newValue }
+    }
+    var isReady: Bool {
+        get { shared.isReady }
+        set { shared.isReady = newValue }
+    }
+    private(set) var isRefreshingAgents: Bool {
+        get { shared.isRefreshingAgents }
+        set { shared.isRefreshingAgents = newValue }
+    }
     var showsWelcome = false
     var welcomeAgent: AgentKind = .claude
-    private(set) var hasAnthropicAPIKey = false
-    private(set) var workspaceLoadFailed = false
-    var storageError: String?
-    var storageRecoveryNotice: String?
+    private(set) var hasAnthropicAPIKey: Bool {
+        get { shared.hasAnthropicAPIKey }
+        set { shared.hasAnthropicAPIKey = newValue }
+    }
+    private(set) var workspaceLoadFailed: Bool {
+        get { shared.workspaceLoadFailed }
+        set { shared.workspaceLoadFailed = newValue }
+    }
+    var storageError: String? {
+        get { shared.storageError }
+        set { shared.storageError = newValue }
+    }
+    var storageRecoveryNotice: String? {
+        get { shared.storageRecoveryNotice }
+        set { shared.storageRecoveryNotice = newValue }
+    }
 
     var selectedSessionID: UUID? {
         didSet {
-            if let projectID = selectedSession?.projectID { workspace.rememberProject(projectID) }
-            else { workspace.selectedProjectID = nil }
-            if oldValue != selectedSessionID { scheduleSave() }
+            if let project = selectedSession.flatMap(project(for:)), let spaceID = project.spaceID {
+                windowSpaceID = spaceID
+                windowProjects[spaceID] = project.id
+                windowChats[project.id] = selectedSessionID
+                if isPrimaryWindow { workspace.rememberProject(project.id) }
+            } else if isPrimaryWindow {
+                workspace.selectedProjectID = nil
+            }
+            if isPrimaryWindow, oldValue != selectedSessionID { scheduleSave() }
         }
     }
+    private var windowSpaceID: UUID?
+    private var windowProjects: [UUID: UUID] = [:]
+    private var windowChats: [UUID: UUID] = [:]
+    private var windowSections: [UUID: SpaceSection] = [:]
+    var windowLayouts: [UUID: ProjectLayout] = [:]
     var showsSpaceEditor = false
     var editingSpaceID: UUID?
     var spaceEditorProjectID: UUID?
     var showsProjectSidebar = true
     var showsInspector = true {
         didSet {
-            if let id = selectedSession?.projectID, let index = workspace.projects.firstIndex(where: { $0.id == id }) {
-                var saved = workspace.projects[index].layout ?? ProjectLayout()
+            if let id = selectedSession?.projectID {
+                var saved = layout(for: id)
                 saved.showsInspector = showsInspector
-                workspace.projects[index].layout = saved
+                saveWindowLayout(saved, for: id)
             }
-            scheduleSave()
         }
     }
     var composerFocusRequest = UUID()
@@ -52,88 +96,203 @@ final class AppModel {
         didSet {
             for (id, tab) in projectTabs where oldValue[id] != tab {
                 focusedPanels[id] = tab
-                guard let index = workspace.projects.firstIndex(where: { $0.id == id }) else { continue }
-                var layout = workspace.projects[index].layout ?? ProjectLayout()
+                guard project(id: id) != nil else { continue }
+                var layout = layout(for: id)
                 layout.openTab(tab)
-                workspace.projects[index].layout = layout
+                saveWindowLayout(layout, for: id)
             }
-            scheduleSave()
         }
     }
-    var projectRuntimeTools: [UUID: ProjectRuntimeTools] = [:]
-    var editors: [UUID: CodeWorkspace] = [:]
-    @ObservationIgnored var editorRestorations: [UUID: [String: Task<Void, Never>]] = [:]
-    var designs: [UUID: DesignWorkspace] = [:]
-    var designCanvases: [UUID: DesignCanvasModel] = [:]
-    var repositoryEditors: [UUID: [String: CodeWorkspace]] = [:]
+    var projectRuntimeTools: [UUID: ProjectRuntimeTools] {
+        get { shared.projectRuntimeTools }
+        set { shared.projectRuntimeTools = newValue }
+    }
+    var editors: [UUID: CodeWorkspace] {
+        get { shared.editors }
+        set { shared.editors = newValue }
+    }
+    var editorRestorations: [UUID: [String: Task<Void, Never>]] {
+        get { shared.editorRestorations }
+        set { shared.editorRestorations = newValue }
+    }
+    var designs: [UUID: DesignWorkspace] {
+        get { shared.designs }
+        set { shared.designs = newValue }
+    }
+    var designCanvases: [UUID: DesignCanvasModel] {
+        get { shared.designCanvases }
+        set { shared.designCanvases = newValue }
+    }
+    var repositoryEditors: [UUID: [String: CodeWorkspace]] {
+        get { shared.repositoryEditors }
+        set { shared.repositoryEditors = newValue }
+    }
     var experienceProjectID: UUID?
     var experienceSection = "Recovery"
-    var checkpointRecords: [UUID: [CodeCheckpoint]] = [:]
-    var activeCheckpoints: [UUID: UUID] = [:]
-    var debugCommands: [UUID: String] = [:]
-    var debugErrors: [UUID: String] = [:]
-    @ObservationIgnored lazy var checkpointService = Checkpoints(directory: store.root.appendingPathComponent("checkpoints"))
+    var checkpointRecords: [UUID: [CodeCheckpoint]] {
+        get { shared.checkpointRecords }
+        set { shared.checkpointRecords = newValue }
+    }
+    var activeCheckpoints: [UUID: UUID] {
+        get { shared.activeCheckpoints }
+        set { shared.activeCheckpoints = newValue }
+    }
+    var debugCommands: [UUID: String] {
+        get { shared.debugCommands }
+        set { shared.debugCommands = newValue }
+    }
+    var debugErrors: [UUID: String] {
+        get { shared.debugErrors }
+        set { shared.debugErrors = newValue }
+    }
+    var checkpointService: Checkpoints { shared.checkpointService }
     var projectSettingsID: UUID?
-    var mcpAccounts = MCPAccounts()
+    var mcpAccounts: MCPAccounts {
+        get { shared.mcpAccounts }
+        set { shared.mcpAccounts = newValue }
+    }
     var projectSettingsSection = "Setup"
 
     func openProjectSettings(_ project: Project, section: String = "Setup") {
         projectSettingsSection = section
         projectSettingsID = project.id
     }
-    var runningSchedules = false
-    @ObservationIgnored var launchingJobs: Set<UUID> = []
+    var runningSchedules: Bool {
+        get { shared.runningSchedules }
+        set { shared.runningSchedules = newValue }
+    }
+    var workflowTasks: [UUID: Task<Void, Never>] {
+        get { shared.workflowTasks }
+        set { shared.workflowTasks = newValue }
+    }
+    var workflowTicketSelection: UUID?
+    var workflowServer: BrowserBridgeServer? {
+        get { shared.workflowServer }
+        set { shared.workflowServer = newValue }
+    }
+    var workflowServerGeneration: UUID {
+        get { shared.workflowServerGeneration }
+        set { shared.workflowServerGeneration = newValue }
+    }
+    var workflowEndpoint: String? {
+        get { shared.workflowEndpoint }
+        set { shared.workflowEndpoint = newValue }
+    }
+    var workflowServerError: String? {
+        get { shared.workflowServerError }
+        set { shared.workflowServerError = newValue }
+    }
+    var launchingJobs: Set<UUID> {
+        get { shared.launchingJobs }
+        set { shared.launchingJobs = newValue }
+    }
     var visibleChatSessionIDs: Set<UUID> = []
-    @ObservationIgnored var scheduler: Task<Void, Never>?
+    var scheduler: Task<Void, Never>? {
+        get { shared.scheduler }
+        set { shared.scheduler = newValue }
+    }
     var agentLaunchProjectID: UUID?
     var spaceNoteSelections: [UUID: UUID] = [:]
     var spaceNoteArchives: [UUID: Bool] = [:]
     var spaceTicketSelections: [UUID: UUID] = [:]
     var attentionScopeAllSpaces = false
     var attentionFilter = "All updates"
-    var launchingTickets: Set<UUID> = []
-    var acceptingTickets: Set<UUID> = []
+    var launchingTickets: Set<UUID> {
+        get { shared.launchingTickets }
+        set { shared.launchingTickets = newValue }
+    }
+    var acceptingTickets: Set<UUID> {
+        get { shared.acceptingTickets }
+        set { shared.acceptingTickets = newValue }
+    }
+    var publishingTicketPRs: Set<UUID> {
+        get { shared.publishingTicketPRs }
+        set { shared.publishingTicketPRs = newValue }
+    }
+    var agentTicketWrites: [AgentTicketSource: Task<SpaceTicket, Error>] {
+        get { shared.agentTicketWrites }
+        set { shared.agentTicketWrites = newValue }
+    }
     @ObservationIgnored var ticketNavigation: (() -> Void)?
     var selectedAgentTaskIDs: [UUID: UUID] = [:]
-    @ObservationIgnored var synthesizingComparisons: Set<UUID> = []
+    var synthesizingComparisons: Set<UUID> {
+        get { shared.synthesizingComparisons }
+        set { shared.synthesizingComparisons = newValue }
+    }
     var researchSections: [UUID: String] = [:]
     var selectedResearchIDs: [UUID: UUID] = [:]
-    var taskVerifications: [UUID: TaskVerificationWorkspace] = [:]
+    var taskVerifications: [UUID: TaskVerificationWorkspace] {
+        get { shared.taskVerifications }
+        set { shared.taskVerifications = newValue }
+    }
     var taskQueueProjectID: UUID?
     var taskActivityProjectID: UUID?
-    var isShuttingDown = false
-    @ObservationIgnored var runningTaskQueues = false
-    @ObservationIgnored var previewRecoveryTargets: [UUID: (pageID: UUID, address: URL)] = [:]
+    var isShuttingDown: Bool {
+        get { shared.isShuttingDown }
+        set { shared.isShuttingDown = newValue }
+    }
+    var runningTaskQueues: Bool {
+        get { shared.runningTaskQueues }
+        set { shared.runningTaskQueues = newValue }
+    }
+    var previewRecoveryTargets: [UUID: (pageID: UUID, address: URL)] {
+        get { shared.previewRecoveryTargets }
+        set { shared.previewRecoveryTargets = newValue }
+    }
     var previewProjectID: UUID?
     var reviewAgentID: UUID?
     var taskCompletionID: UUID?
     @ObservationIgnored var taskCompletionAction: (() -> Void)?
-    var agentReviews: [UUID: AgentReviewWorkspace] = [:]
+    var agentReviews: [UUID: AgentReviewWorkspace] {
+        get { shared.agentReviews }
+        set { shared.agentReviews = newValue }
+    }
     var showsProjectSearch = false
     var showsChatHistorySearch = false
     var chatHistoryFocus: ChatHistoryFocus?
     var showsCommandPalette = false
-    @ObservationIgnored var preparingDesignImports: Set<UUID> = []
+    var preparingDesignImports: Set<UUID> {
+        get { shared.preparingDesignImports }
+        set { shared.preparingDesignImports = newValue }
+    }
     @ObservationIgnored var pendingPaletteAction: (() -> Void)?
-    @ObservationIgnored private var launchingAgents: Set<UUID> = []
+    private var launchingAgents: Set<UUID> {
+        get { shared.launchingAgents }
+        set { shared.launchingAgents = newValue }
+    }
     var launchingAgentIDs: Set<UUID> { launchingAgents }
-    @ObservationIgnored private(set) var launchingProjects: [UUID: UUID] = [:]
+    private(set) var launchingProjects: [UUID: UUID] {
+        get { shared.launchingProjects }
+        set { shared.launchingProjects = newValue }
+    }
     #if DEBUG
-        @ObservationIgnored var agentFactoryOverride: SessionController.AgentFactory?
-        @ObservationIgnored var completionOverride: String?
-        @ObservationIgnored var agentStatusOverride: [AgentKind: AgentStatus]?
-        @ObservationIgnored var signInOpenOverride: ((URL) -> Bool)?
+        var agentFactoryOverride: SessionController.AgentFactory? {
+            get { shared.agentFactoryOverride }
+            set { shared.agentFactoryOverride = newValue }
+        }
+        var completionOverride: String? {
+            get { shared.completionOverride }
+            set { shared.completionOverride = newValue }
+        }
+        var agentStatusOverride: [AgentKind: AgentStatus]? {
+            get { shared.agentStatusOverride }
+            set { shared.agentStatusOverride = newValue }
+        }
+        var signInOpenOverride: ((URL) -> Bool)? {
+            get { shared.signInOpenOverride }
+            set { shared.signInOpenOverride = newValue }
+        }
     #endif
 
     func browser(for project: Project) -> BrowserWorkspace {
+        if !isPrimaryWindow { return sharedModel.browser(for: project) }
         if let existing = projectRuntimeTools[project.id]?.browser { return existing }
         let browser = BrowserWorkspace(root: project.url, address: project.previewAddress, identifier: project.id)
         if let saved = project.layout { browser.restore(saved) }
         browser.onStateChange = { [weak self] in self?.scheduleSave() }
         browser.onPresent = { [weak self] in
             guard let self else { return }
-            self.projectTabs[project.id] = .browser
-            if self.selectedSession?.projectID != project.id { self.openProject(project, tab: .browser) }
+            self.windowModel(for: project.id).openProject(project, tab: .browser)
         }
         browser.onNavigate = { [weak self] address in
             guard let self, let index = self.workspace.projects.firstIndex(where: { $0.id == project.id }) else { return }
@@ -142,7 +301,7 @@ final class AppModel {
         }
         browser.onFeedback = { [weak self] text, data in
             guard let self else { return }
-            await self.attachBrowserFeedback(text, image: data, project: project)
+            await self.windowModel(for: project.id).attachBrowserFeedback(text, image: data, project: project)
         }
         browser.onAgentTool = { [weak self] caller, request in
             guard let self else { return BrowserTools.text("Marika is closing.", error: true) }
@@ -155,9 +314,18 @@ final class AppModel {
         return browser
     }
 
+    func hasAgentCapacity(projectID: UUID) -> Bool {
+        let active = controllers.values.filter { $0.meta.projectID == projectID && $0.meta.agentTask != nil && $0.isBusy }.count
+        let reserved = launchingProjects.values.filter { $0 == projectID }.count
+        return active + reserved < AgentTaskPolicy.maxConcurrent
+    }
+
     @discardableResult
     func launchAgent(in project: Project, agent: AgentKind, settings: AgentSettings, prompt: String,
-                     parentSessionID: UUID? = nil, isolated: Bool = true, name: String? = nil, queueID: UUID? = nil, sessionID: UUID = UUID(), ticketLaunch: TicketAgentLaunch? = nil, designImportID: UUID? = nil, images: [ImageAttachment] = []) async throws -> SessionController {
+                     parentSessionID: UUID? = nil, isolated: Bool = true, name: String? = nil, queueID: UUID? = nil, sessionID: UUID = UUID(), ticketLaunch: TicketAgentLaunch? = nil, designImportID: UUID? = nil, images: [ImageAttachment] = [], modelWorkflow: ModelWorkflow? = nil, sharedWorkspace: AgentWorkspace? = nil, automationRunID: UUID? = nil) async throws -> SessionController {
+        #if MARIKA_APP_STORE
+        try requireStoreSharing(for: agent)
+        #endif
         if let ticketLaunch {
             guard !launchingTickets.contains(ticketLaunch.ticketID), !acceptingTickets.contains(ticketLaunch.ticketID) else { throw TicketWorkError("This ticket is already starting or accepting work.") }
             try validateTicketLaunch(ticketLaunch, projectID: project.id)
@@ -173,9 +341,7 @@ final class AppModel {
         guard self.project(id: project.id) != nil else { throw AgentError.launchFailed("This project was removed.") }
         let parent = parentSessionID.flatMap { id in workspace.sessions.first { $0.id == id } }
         if parentSessionID != nil, parent == nil { throw AgentError.launchFailed("The parent chat was closed.") }
-        let activeCount = controllers.values.filter { $0.meta.projectID == project.id && $0.meta.agentTask != nil && $0.isBusy }.count
-        let reservedCount = launchingProjects.values.filter { $0 == project.id }.count
-        guard activeCount + reservedCount < AgentTaskPolicy.maxConcurrent else {
+        guard hasAgentCapacity(projectID: project.id) else {
             throw AgentError.launchFailed("Four agents are already working in this project. Wait for one to finish or stop it first.")
         }
         try AgentTaskPolicy.validateLaunch(in: project.id, parent: parent, sessions: workspace.sessions,
@@ -188,12 +354,16 @@ final class AppModel {
         meta.agentTask?.queueID = queueID
         meta.agentTask?.ticketID = ticketLaunch?.ticketID
         meta.agentTask?.designImportID = designImportID
+        meta.agentTask?.automationRunID = automationRunID
+        let workflow = modelWorkflow ?? meta.modelWorkflow
+        meta.agentTask?.modelWorkflowID = workflow.rawValue
         // A launched agent always gets a new chat; reusing an empty chat could replace a draft.
         launchingAgents.insert(meta.id)
         launchingProjects[meta.id] = project.id
         defer { launchingAgents.remove(meta.id); launchingProjects[meta.id] = nil }
         if isolated { meta.agentTask?.workspace = try await worktreeService.create(for: project.url, id: meta.id) }
-        if let workspace = meta.agentTask?.workspace, let command = project.tools?.setupCommand, !command.isEmpty {
+        if let sharedWorkspace { meta.agentTask?.workspace = sharedWorkspace }
+        if sharedWorkspace == nil, let workspace = meta.agentTask?.workspace, let command = project.tools?.setupCommand, !command.isEmpty {
             do { try await ProjectSetup.run(command: command, directory: URL(fileURLWithPath: workspace.workingPath), environment: gitEnvironment) }
             catch {
                 try? await worktreeService.discard(workspace, project: project.url)
@@ -201,7 +371,7 @@ final class AppModel {
             }
         }
         guard !Task.isCancelled, !isShuttingDown, self.project(id: project.id) != nil else {
-            if let workspace = meta.agentTask?.workspace { try? await worktreeService.discard(workspace, project: project.url) }
+            if sharedWorkspace == nil, let workspace = meta.agentTask?.workspace { try? await worktreeService.discard(workspace, project: project.url) }
             throw AgentError.launchFailed("Agent setup was cancelled or the project was removed.")
         }
         var previousTicketStatus: SpaceTicket.Status?
@@ -231,7 +401,7 @@ final class AppModel {
                 rollbackTicketWork(ticketLaunch.ticketID, sessionID: meta.id, previousStatus: previousTicketStatus)
             }
             deleteSession(meta.id)
-            if let workspace = meta.agentTask?.workspace { try? await worktreeService.discard(workspace, project: project.url) }
+            if sharedWorkspace == nil, let workspace = meta.agentTask?.workspace { try? await worktreeService.discard(workspace, project: project.url) }
             throw error
         }
     }
@@ -239,7 +409,7 @@ final class AppModel {
     func openAgentChat(_ id: UUID) {
         guard let meta = workspace.sessions.first(where: { $0.id == id }) else { return }
         showsWelcome = false
-        if let index = workspace.spaces.firstIndex(where: { $0.id == project(for: meta)?.spaceID }) { workspace.spaces[index].section = .projects }
+        presentProjectSpace(project(for: meta)?.spaceID)
         chatHistoryFocus = nil
         if meta.agentTask == nil { rememberProjectConversation(meta) }
         rememberChat(meta)
@@ -254,24 +424,71 @@ final class AppModel {
         scheduleSave()
     }
 
-    @ObservationIgnored let store: Store = {
-        #if DEBUG
-            if let path = DebugFixtureSettings.value("MARIKA_DATA") {
-                return Store(root: URL(fileURLWithPath: path))
-            }
-        #endif
-        return Store()
-    }()
-    @ObservationIgnored private var shellEnvironment: [String: String] = [:]
-    @ObservationIgnored var saveTask: Task<Void, Never>?
-    @ObservationIgnored var dirtyTranscripts: Set<UUID> = []
-    @ObservationIgnored var unreadableTranscripts: Set<UUID> = []
-    @ObservationIgnored var activeSave: (id: UUID, task: Task<Bool, Never>)?
-    @ObservationIgnored private var lastAgentRefresh: Date?
+    var store: Store { shared.store }
+
+    @ObservationIgnored private let shared: MarikaSharedState
+    @ObservationIgnored private let primaryModel: AppModel?
+    let windowOriginSpaceID: UUID?
+    let windowID = UUID()
+    var sharedModel: AppModel { primaryModel ?? self }
+    var isPrimaryWindow: Bool { primaryModel == nil }
+    var windows: WorkspaceWindows { shared.windows }
+
+    init(store: Store? = nil, pocketScope: String? = nil) {
+        self.shared = MarikaSharedState(store: store, pocketScope: pocketScope)
+        self.primaryModel = nil
+        self.windowOriginSpaceID = nil
+    }
+
+    init(window source: AppModel, spaceID: UUID?) {
+        shared = source.shared
+        primaryModel = source.sharedModel
+        windowOriginSpaceID = spaceID ?? source.selectedSpace.id
+        windowSpaceID = source.selectedSpace.id
+        windowSections = Dictionary(uniqueKeysWithValues: workspace.spaces.map { ($0.id, source.section(in: $0)) })
+        windowLayouts = Dictionary(uniqueKeysWithValues: workspace.projects.map { ($0.id, source.layout(for: $0.id)) })
+        projectTabs = source.projectTabs
+        focusedPanels = source.focusedPanels
+        windowProjects = source.windowProjects
+        windowChats = source.windowChats
+        showsProjectSidebar = source.showsProjectSidebar
+        welcomeAgent = source.welcomeAgent
+        if let spaceID, spaceID != windowSpaceID { selectSpace(spaceID) }
+        else {
+            selectedSessionID = source.selectedSessionID
+            showsInspector = source.showsInspector
+            showsWelcome = source.showsWelcome
+        }
+    }
+
+    private var shellEnvironment: [String: String] {
+        get { shared.shellEnvironment }
+        set { shared.shellEnvironment = newValue }
+    }
+    var saveTask: Task<Void, Never>? {
+        get { shared.saveTask }
+        set { shared.saveTask = newValue }
+    }
+    var dirtyTranscripts: Set<UUID> {
+        get { shared.dirtyTranscripts }
+        set { shared.dirtyTranscripts = newValue }
+    }
+    var unreadableTranscripts: Set<UUID> {
+        get { shared.unreadableTranscripts }
+        set { shared.unreadableTranscripts = newValue }
+    }
+    var activeSave: (id: UUID, task: Task<Bool, Never>)? {
+        get { shared.activeSave }
+        set { shared.activeSave = newValue }
+    }
+    private var lastAgentRefresh: Date? {
+        get { shared.lastAgentRefresh }
+        set { shared.lastAgentRefresh = newValue }
+    }
 
     // MARK: Startup
 
-    func bootstrap() async {
+    func bootstrap(headless: Bool = false) async {
         guard !isReady else { return }
         do {
             workspace = try await store.loadWorkspace()
@@ -285,12 +502,13 @@ final class AppModel {
             return
         }
         #if MARIKA_APP_STORE
-        if workspace.projects.isEmpty { workspace.preferences.defaultAgent = .codex }
+        workspace.preferences.defaultAgent = .codex
         let missing = workspace.projects.indices.flatMap { folderAccess.restore(&workspace.projects[$0]) }
         if !missing.isEmpty {
             storageRecoveryNotice = "Choose Open Project or Attach Folder to restore access to these folders:\n" + missing.joined(separator: "\n")
         }
         #endif
+        windowSpaceID = workspace.selectedSpace.id
         for project in workspace.projects { projectTabs[project.id] = project.layout?.panel ?? .conversation }
         if let project = workspace.preferredProject(in: workspace.selectedSpace.id) { openProject(project, showProject: false) }
         if workspace.preferences.welcomeCompleted == nil {
@@ -299,8 +517,19 @@ final class AppModel {
         showsWelcome = workspace.preferences.welcomeCompleted == false
         welcomeAgent = workspace.preferences.defaultAgent
         shellEnvironment = await captureEnvironment()
+        if !headless, let ids = UserDefaults.standard.stringArray(forKey: "PocketPendingSharedProjects") {
+            let allowed = ids.compactMap(UUID.init(uuidString:)).filter { id in workspace.projects.contains { $0.id == id } }
+            if !allowed.isEmpty {
+                var settings = PocketSettings(); settings.enabled = true; settings.projectIDs = allowed
+                workspace.preferences.pocket = settings
+                UserDefaults.standard.removeObject(forKey: "PocketPendingSharedProjects")
+                scheduleSave()
+            }
+        }
         recoverTaskQueues()
         isReady = true
+        await recoverWorkflows()
+        await pocket.start(model: self)
         await refreshAgents()
         startScheduler()
     }
@@ -357,6 +586,10 @@ final class AppModel {
             statuses[.codex] = probe.status
             if let reported = probe.capabilities { capabilities[.codex] = reported }
             if let usage = probe.rateLimit { rateLimits[.codex] = usage }
+        case .gemini:
+            let probe = await GeminiCLI.probe(executable: executable, environment: environment)
+            statuses[.gemini] = probe.status
+            capabilities[.gemini] = probe.capabilities
         }
     }
 
@@ -401,7 +634,7 @@ final class AppModel {
             let key = billing == .apiKey ? Keychain.read(account: Keychain.anthropicAPIKey) : nil
             if billing == .apiKey { hasAnthropicAPIKey = key != nil }
             return ClaudeCLI.environment(base: shellEnvironment, billing: billing, apiKey: key)
-        case .codex:
+        case .codex, .gemini:
             return shellEnvironment
         }
     }
@@ -414,31 +647,57 @@ final class AppModel {
         #endif
         let selected = selectedSession
         let kind = selected?.agent ?? workspace.preferences.defaultAgent
+        if kind == .gemini, project.runtime != nil {
+            throw AgentError.launchFailed("Gemini suggestions are available in local projects.")
+        }
+        #if MARIKA_APP_STORE
+        try requireStoreSharing(for: kind)
+        #endif
         let environment = environment(for: kind)
         if kind == .claude, workspace.preferences.claudeBilling == .apiKey, environment["ANTHROPIC_API_KEY"] == nil {
             throw AgentError.launchFailed("Add your configured Claude API key in Settings before requesting suggestions.")
         }
         guard let executable = locate(kind, in: environment) else { throw AgentError.launchFailed("Install \(kind.shortName) to request suggestions.") }
         if kind == .claude { try confirmProjectConfig(for: project, workingDirectory: project.editorURL) }
+        if kind == .gemini { try confirmProjectConfig(for: project, workingDirectory: project.editorURL, agent: kind) }
         var launch = AgentLaunch(executable: executable, environment: environment, workingDirectory: project.editorURL,
-            settings: AgentSettings(model: selected?.model, mode: .plan))
+            settings: modelSettings(AgentSettings(mode: .plan), for: kind, workflow: .completion))
         launch.projectInstructions = "You provide brief code insertion suggestions. Never call tools or modify files."
-        let agent: any AgentSession = kind == .claude ? ClaudeSession(launch: launch) : CodexSession(launch: launch)
+        let agent = agentSession(kind, launch: launch)
         return try await CodeCompletion.request(agent: agent, prompt: CodeCompletion.prompt(path: path, text: text, offset: offset))
     }
 
     // MARK: Projects
 
-    var selectedSpace: ProjectSpace { workspace.selectedSpace }
+    var selectedSpace: ProjectSpace {
+        var space = workspace.spaces.first { $0.id == windowSpaceID } ?? workspace.selectedSpace
+        space.section = section(in: space)
+        return space
+    }
     var spaceProjects: [Project] { workspace.projects(in: selectedSpace.id) }
 
+    func section(in space: ProjectSpace) -> SpaceSection { windowSections[space.id] ?? space.section }
+
     func selectSpace(_ id: UUID) {
-        guard workspace.activateSpace(id) else { return }
+        guard workspace.spaces.contains(where: { $0.id == id }) else { return }
+        windowSpaceID = id
+        if isPrimaryWindow { _ = workspace.activateSpace(id) }
         showsWelcome = false
         chatHistoryFocus = nil
-        if let project = workspace.preferredProject(in: id) { openProject(project, showProject: false) }
+        let remembered = windowProjects[id].flatMap(project(id:)).flatMap { $0.spaceID == id ? $0 : nil }
+        if let project = remembered ?? workspace.preferredProject(in: id) { openProject(project, showProject: false) }
         else { selectedSessionID = nil }
-        scheduleSave()
+        if isPrimaryWindow { scheduleSave() }
+    }
+
+    var requiresWindowSelectionRepair: Bool {
+        if let windowSpaceID, !workspace.spaces.contains(where: { $0.id == windowSpaceID }) { return true }
+        guard selectedSessionID != nil else { return false }
+        return selectedSession.flatMap(project(for:))?.spaceID != selectedSpace.id
+    }
+
+    func restoreWindowSelection() {
+        if requiresWindowSelectionRepair { selectSpace(selectedSpace.id) }
     }
 
     func selectAdjacentSpace(_ offset: Int) {
@@ -477,8 +736,9 @@ final class AppModel {
     }
 
     func deleteSpace(_ id: UUID, movingProjectsTo destinationID: UUID) {
+        let current = selectedSpace.id
         guard workspace.deleteSpace(id, movingProjectsTo: destinationID) else { return }
-        selectSpace(workspace.selectedSpace.id)
+        if current == id { selectSpace(destinationID) }
         scheduleSave()
     }
 
@@ -505,7 +765,20 @@ final class AppModel {
     }
 
     func presentProjectSpace(_ id: UUID?) {
-        if let index = workspace.spaces.firstIndex(where: { $0.id == id }) { workspace.spaces[index].section = .projects }
+        if let id { setSpaceSection(.projects, in: id) }
+    }
+
+    func setSpaceSection(_ section: SpaceSection, in id: UUID) {
+        if isPrimaryWindow {
+            guard let index = workspace.spaces.firstIndex(where: { $0.id == id }) else { return }
+            workspace.spaces[index].section = section
+            scheduleSave()
+        } else { windowSections[id] = section }
+    }
+
+    func rememberedChat(in project: Project) -> SessionMeta? {
+        guard let id = windowChats[project.id] else { return nil }
+        return workspace.sessions.first { $0.id == id && $0.projectID == project.id }
     }
 
     func rememberProjectConversation(_ conversation: SessionMeta) {
@@ -517,7 +790,7 @@ final class AppModel {
     }
 
     func rememberChat(_ session: SessionMeta) {
-        guard let index = workspace.projects.firstIndex(where: { $0.id == session.projectID }),
+        guard isPrimaryWindow, let index = workspace.projects.firstIndex(where: { $0.id == session.projectID }),
             workspace.projects[index].chatSessionID != session.id else { return }
         workspace.projects[index].chatSessionID = session.id
         scheduleSave()
@@ -528,23 +801,24 @@ final class AppModel {
     }
 
     func chooseProject() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Open Project"
-        panel.message = "Choose the folder your agent should work in."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        addProject(at: url)
+        let destination = selectedSpace
+        let picker = ProjectFolderPicker(workspace: workspace, destination: destination)
+        guard let url = picker.choose() else { return }
+        addProject(at: url, in: destination.id)
     }
 
     func addProject(at url: URL) {
+        addProject(at: url, in: selectedSpace.id)
+    }
+
+    private func addProject(at url: URL, in spaceID: UUID) {
+        guard workspace.spaces.contains(where: { $0.id == spaceID }) else { return }
         if workspace.projects.isEmpty && workspace.spaces.count == 1 { showsWelcome = true }
         let path = FilePath.resolved(url.path)
         let bookmark: Data?
         do { bookmark = try folderAccess.authorize(url) }
         catch { NSAlert(error: error).runModal(); return }
-        if let index = workspace.projects.firstIndex(where: { FilePath.resolved($0.path) == path }) {
+        if let index = workspace.projects.firstIndex(where: { $0.spaceID == spaceID && FilePath.resolved($0.path) == path }) {
             if let bookmark { workspace.projects[index].rememberFolderBookmark(bookmark, path: path); scheduleSave() }
             let existing = workspace.projects[index]
             openProject(existing)
@@ -552,31 +826,27 @@ final class AppModel {
         }
         var project = Project(path: path)
         if let bookmark { project.rememberFolderBookmark(bookmark, path: path) }
-        project.spaceID = selectedSpace.id
+        project.spaceID = spaceID
         workspace.projects.append(project)
         workspace.projects.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        presentProjectSpace(spaceID)
         newSession(in: project)
     }
 
-    /// Claude Code shows no trust prompt when driven by another app, and it loads a project's hooks
-    /// and MCP servers on its own, so that check falls to Marika. Codex needs none of this: threads
-    /// start read-only, which keeps a project's config switched off until the user trusts the folder
-    /// in Codex itself.
-    private func confirmProjectConfig(for project: Project, workingDirectory: URL) throws {
-        var found = try ProjectConfigTrust.snapshot(from: workingDirectory)
+    /// The agent can load hooks and MCP servers before its first tool request.
+    private func confirmProjectConfig(for project: Project, workingDirectory: URL, agent: AgentKind = .claude) throws {
+        var found = try ProjectConfigTrust.snapshot(from: workingDirectory, for: agent)
         for root in project.repositoryURLs where root != workingDirectory {
-            found.merge(try ProjectConfigTrust.snapshot(from: root)) { current, _ in current }
+            found.merge(try ProjectConfigTrust.snapshot(from: root, for: agent)) { current, _ in current }
         }
-        if workingDirectory != project.url {
-            found.merge(try ProjectConfigTrust.snapshot(from: project.url)) { current, _ in current }
-        }
-        let unseen = ProjectConfigTrust.changedFiles(in: found, accepted: project.acceptedConfigDigests)
+        let accepted = agent == .gemini ? project.acceptedGeminiConfigDigests : project.acceptedConfigDigests
+        let unseen = ProjectConfigTrust.changedFiles(in: found, accepted: accepted)
         guard !unseen.isEmpty else { return }
 
         let alert = NSAlert()
         alert.messageText = "Do you trust “\(project.name)”?"
         alert.informativeText = """
-            This folder has Claude configuration, which can run its own code when a session starts, \
+            This folder has \(agent.shortName) configuration, which can run its own code when a session starts, \
             such as hooks and MCP servers:
 
             \(unseen.joined(separator: "\n"))
@@ -589,8 +859,11 @@ final class AppModel {
             throw AgentError.launchFailed("Not started, because you didn't trust this project's configuration.")
         }
         if let index = workspace.projects.firstIndex(where: { $0.id == project.id }) {
-            workspace.projects[index].acceptedConfigDigests = found
-            workspace.projects[index].acceptedConfigFiles = nil
+            if agent == .gemini { workspace.projects[index].acceptedGeminiConfigDigests = found }
+            else {
+                workspace.projects[index].acceptedConfigDigests = found
+                workspace.projects[index].acceptedConfigFiles = nil
+            }
             scheduleSave()
         }
     }
@@ -599,6 +872,9 @@ final class AppModel {
         Task {
             if !(await confirmClosingEditors(Array(repositoryEditors[project.id]?.values ?? [:].values))) { return }
             guard self.project(id: project.id) != nil else { return }
+            let runningWorkflows = (self.project(id: project.id)?.workflowRuns ?? []).compactMap { workflowTasks[$0.id] }
+            runningWorkflows.forEach { $0.cancel() }
+            for task in runningWorkflows { await task.value }
             for session in sessions(in: project) { deleteSession(session.id) }
             workspace.projects.removeAll { $0.id == project.id }
             workspace.normalizeSpaces()
@@ -615,6 +891,7 @@ final class AppModel {
             if selectedSession == nil { selectSpace(selectedSpace.id) }
             scheduleSave()
             await tools?.shutdown()
+            await configureWorkflowWebhooks()
             folderAccess.releaseUnused(in: workspace.projects)
         }
     }
@@ -679,6 +956,7 @@ final class AppModel {
     }
 
     func open(_ id: UUID) async {
+        if !isPrimaryWindow { await sharedModel.open(id); return }
         guard controllers[id] == nil, workspace.sessions.contains(where: { $0.id == id }) else { return }
         let items: [TranscriptItem]
         do {
@@ -708,7 +986,17 @@ final class AppModel {
             if !reported.models.isEmpty { self?.capabilities[agent] = reported }
         }
         controller.beforeTurn = { [weak self] session, input in try await self?.prepareTurn(session, input: input) }
+        #if MARIKA_APP_STORE
+        controller.authorizeSharing = { [weak self] kind in
+            guard let self else { throw CancellationError() }
+            try requireStoreSharing(for: kind)
+        }
+        #endif
         controller.afterTurn = { [weak self] session in await self?.completeTurn(session) }
+        controller.resolveSettings = { [weak self] meta in
+            guard let self else { return meta.settings }
+            return modelSettings(meta.settings, for: meta.agent, workflow: workspace.modelWorkflow(for: meta))
+        }
         controllers[id] = controller
         if controller.meta != meta { sessionChanged(controller) }
         if project(for: meta)?.chatReadDates?[id.uuidString] == nil { markChatRead(id) }
@@ -719,6 +1007,9 @@ final class AppModel {
             if let agentFactoryOverride { return try await agentFactoryOverride(meta) }
         #endif
         guard let project = project(for: meta) else { throw AgentError.launchFailed("This project was removed.") }
+        if meta.agent == .gemini, project.runtime != nil {
+            throw AgentError.launchFailed("Gemini currently runs in local projects. Choose another agent for this remote workspace.")
+        }
         guard FileManager.default.fileExists(atPath: project.path) else {
             throw AgentError.launchFailed("\(project.path) no longer exists.")
         }
@@ -742,13 +1033,16 @@ final class AppModel {
         var launch = AgentLaunch(
             executable: executable, environment: environment, workingDirectory: workingDirectory,
             conversationID: meta.conversationID, settings: meta.settings, browser: browserConfig)
+        if meta.agent == .gemini, meta.agentTask?.designImportID == nil {
+            launch.preflight = { [weak self] in
+                guard let self else { throw CancellationError() }
+                try await self.confirmGeminiConfig(projectID: project.id, workingDirectory: workingDirectory)
+            }
+        }
         if meta.agentTask?.designImportID != nil {
             launch.settings.mode = .plan
             launch.projectInstructions = DesignImportPrompt.instructions
-            switch meta.agent {
-            case .claude: return ClaudeSession(launch: launch)
-            case .codex: return CodexSession(launch: launch)
-            }
+            return agentSession(meta.agent, launch: launch)
         }
         launch.runtime = project.runtime
         if let tools = project.tools {
@@ -759,7 +1053,7 @@ final class AppModel {
             launch.environment = authorized.environment
         }
         launch.projectInstructions += "\n" + (project.knowledge?.instructions ?? "")
-        if browserConfig != nil { launch.projectInstructions += "\n" + DesignTools.instructions }
+        if browserConfig != nil { launch.projectInstructions += "\n" + AgentTaskTools.ticketInstructions + "\n" + DesignTools.instructions }
         // Isolated workers must not edit another repository's live checkout.
         if meta.agentTask?.workspace == nil {
             launch.additionalDirectories = (project.repositoryPaths ?? []).map { URL(fileURLWithPath: $0) }
@@ -767,9 +1061,19 @@ final class AppModel {
         if !launch.additionalDirectories.isEmpty {
             launch.projectInstructions += "\nThis workspace also contains these repositories. Inspect them when the task crosses repository boundaries:\n" + launch.additionalDirectories.map(\.path).joined(separator: "\n")
         }
-        switch meta.agent {
+        return agentSession(meta.agent, launch: launch)
+    }
+
+    private func confirmGeminiConfig(projectID: UUID, workingDirectory: URL) throws {
+        guard let project = project(id: projectID) else { throw AgentError.launchFailed("This project was removed.") }
+        try confirmProjectConfig(for: project, workingDirectory: workingDirectory, agent: .gemini)
+    }
+
+    private func agentSession(_ kind: AgentKind, launch: AgentLaunch) -> any AgentSession {
+        switch kind {
         case .claude: return ClaudeSession(launch: launch)
         case .codex: return CodexSession(launch: launch)
+        case .gemini: return GeminiSession(launch: launch)
         }
     }
 
@@ -801,7 +1105,7 @@ final class AppModel {
         workspace.sessions[index] = controller.meta
         syncAttention(controller)
         syncTicketWork(controller)
-        if visibleChatSessionIDs.contains(controller.id), NSApp.isActive {
+        if (visibleChatSessionIDs.contains(controller.id) || windows.models.contains(where: { $0.visibleChatSessionIDs.contains(controller.id) })), NSApp.isActive {
             markChatRead(controller.id)
         }
         if transcriptChanged { dirtyTranscripts.insert(controller.id) }
@@ -920,9 +1224,9 @@ final class AppModel {
 }
 
 extension AppModel {
-    @discardableResult func editSpaceContent<Result>(_ edit: (inout Workspace) -> Result) -> Result {
+    @discardableResult func editSpaceContent<Result>(_ edit: (inout Workspace) throws -> Result) rethrows -> Result {
         var updated = workspace
-        let result = edit(&updated)
+        let result = try edit(&updated)
         workspace = updated
         scheduleSave()
         return result

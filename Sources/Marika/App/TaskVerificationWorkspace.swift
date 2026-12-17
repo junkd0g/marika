@@ -124,7 +124,7 @@ import Observation
 extension AppModel {
     func taskVerification(for id: UUID) -> TaskVerificationWorkspace {
         if let value = taskVerifications[id] { return value }
-        let value = TaskVerificationWorkspace(model: self, sessionID: id)
+        let value = TaskVerificationWorkspace(model: sharedModel, sessionID: id)
         taskVerifications[id] = value
         return value
     }

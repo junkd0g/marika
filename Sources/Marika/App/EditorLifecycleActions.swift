@@ -4,6 +4,7 @@ import MarikaCore
 /// Shared editor creation, restoration and unsaved-buffer handling.
 extension AppModel {
     func editor(for project: Project) -> CodeWorkspace {
+        if !isPrimaryWindow { return sharedModel.editor(for: project) }
         if let existing = repositoryEditors[project.id]?[project.editorURL.path] { editors[project.id] = existing; return existing }
         let remoteFiles: (any WorkspaceFiles)? = project.runtime?.kind == .ssh ? RemoteFiles(runtime: project.runtime!, cache: project.editorURL, environment: toolEnvironment) : nil
         let editor = CodeWorkspace(root: project.editorURL, files: remoteFiles)

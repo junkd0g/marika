@@ -96,7 +96,7 @@ struct ProjectChangesView: View {
                 Button("Commit staged") { Task { if await perform({ try await repository?.commit(commitMessage) }) { commitMessage = "" } } }
                     .disabled(commitMessage.isEmpty || !changes.contains(where: \.staged))
                 Button("Push…") { confirmPush = true }
-                Button("Create PR…") { showPR = true }
+                Button("Pull requests…") { model.switchPanel(.hosting) }
             }.padding(12).disabled(!repositoryReady)
         }.disabled(busy)
         .task(id: project.editorURL) { selected = nil; patch = nil; repository = RepositoryActions(root: project.editorURL, environment: model.gitEnvironment, runtime: project.runtime); await refresh() }

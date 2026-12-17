@@ -41,7 +41,7 @@ struct ProjectAgentsView: View {
                 ContentUnavailableView {
                     Label("Delegate a task", systemImage: "person.2")
                 } description: {
-                    Text("Give Claude or Codex a task and follow its progress here.")
+                    Text("Give an agent a task and follow its progress here.")
                 } actions: {
                     Button("New Agent") { model.agentLaunchProjectID = project.id }
                         .buttonStyle(WorkspaceButtonStyle(kind: .primary))
@@ -187,7 +187,7 @@ struct LaunchAgentView: View {
     var researchReference: ResearchTaskReference?
     var ticketLaunch: TicketAgentLaunch?
     var onLaunched: ((SessionController) -> Void)?
-    @State private var agent: AgentKind = .claude
+    @State private var agent: AgentKind = AgentKind.availableProviders[0]
     @State private var selectedModel = ""
     @State private var mode: ApprovalMode = .ask
     @State private var prompt = ""
@@ -215,11 +215,11 @@ struct LaunchAgentView: View {
             .pickerStyle(.segmented)
             HStack(spacing: 18) {
                 Picker("Model", selection: $selectedModel) {
-                    Text("Default").tag("")
+                    Text(model.defaultModelLabel(for: agent, workflow: ticketLaunch == nil ? .agents : .ticketWork)).tag("")
                     ForEach(model.capabilities[agent]?.models.filter { $0.id != "default" } ?? []) { Text($0.name).tag($0.id) }
                 }
-                Picker("Permissions", selection: $mode) {
-                    ForEach([ApprovalMode.ask, .acceptEdits, .plan, .auto]) { Text($0.title(for: agent)).tag($0) }
+                Picker("Permissions", selection: Binding(get: { mode.supported(by: agent) }, set: { mode = $0 })) {
+                    ForEach(agent.approvalModes.filter { $0 != .bypass }) { Text($0.title(for: agent)).tag($0) }
                 }
             }
             VStack(alignment: .leading, spacing: 7) {

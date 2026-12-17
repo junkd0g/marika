@@ -17,6 +17,11 @@ struct DesignTicketEditor: View {
             TextEditor(text: $draft.requirements).font(.system(size: 12)).frame(height: 160).border(Theme.hairline)
             Text("Acceptance criteria — one per line").font(.headline)
             TextEditor(text: $draft.acceptance).font(.system(size: 12)).frame(height: 110).border(Theme.hairline)
+            TextField("Preview URL or project file (optional)", text: $draft.previewAddress).textFieldStyle(.roundedBorder)
+            if !draft.previewAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                TextField("Visible element CSS selector", text: $draft.checkpointSelector).textFieldStyle(.roundedBorder)
+                Text("Creates a linked QA case for baseline capture and visual replay.").font(.caption).foregroundStyle(.secondary)
+            }
             if let error { Text(error).foregroundStyle(.red).font(.caption) }
             HStack {
                 Text("The ticket links to \(draft.source.elementIDs.count) design elements.").font(.caption).foregroundStyle(.secondary)

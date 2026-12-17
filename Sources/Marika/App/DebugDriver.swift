@@ -559,6 +559,7 @@
             try await run(["op": "clickMarker", "name": "workspace-close-agents"], model)
             guard source.isBusy else { throw DriverError("Closing Agents interrupted its running agent") }
             try await run(["op": "shortcut", "key": "3", "exactMenu": true], model)
+            try await testWorkspaceTabDrags(model, project: project, window: main)
             model.setSplit(.code)
             try await pause(0.2)
             guard model.layout(for: project.id).openTabs.contains(.code) else { throw DriverError("Split tools must have a tab") }
@@ -594,6 +595,62 @@
             }
             guard await model.save() else { throw DriverError("Project tabs could not be saved") }
             log("Project tabs: single-row navigation at narrow widths, open/reuse, native select/close, split cleanup, running agent and unsaved editor preservation, ordering and per-project state passed")
+        }
+
+        private static func testWorkspaceTabDrags(_ model: AppModel, project: Project, window: NSWindow) async throws {
+            let previous = model.layout(for: project.id)
+            model.closeOtherProjectTabs(keeping: .browser)
+            model.switchPanel(.containers)
+            model.switchPanel(.browser)
+            try await pause(0.3)
+            try await dragWorkspaceTab(.containers, to: CGPoint(x: 0.97, y: 0.5), preview: .right, window: window)
+            var layout = model.layout(for: project.id)
+            guard layout.panel == .browser, layout.secondary == .containers, !layout.stacked else {
+                throw DriverError("Dragging Containers onto the Browser edge did not split it on the right")
+            }
+            try await dragWorkspaceTab(.conversation, to: CGPoint(x: 0.5, y: 0.97), preview: .top, window: window)
+            layout = model.layout(for: project.id)
+            guard layout.panel == .conversation, layout.secondary == .browser, layout.stacked else {
+                throw DriverError("Dragging Chat to the top did not stack it above Browser")
+            }
+            try await dragWorkspaceTab(.containers, to: CGPoint(x: 0.5, y: 0.5), preview: nil, window: window)
+            guard model.layout(for: project.id) == layout else { throw DriverError("Dropping in the center moved the tab") }
+            model.updateLayout(previous, for: project.id)
+            model.selectProjectTab(previous.panel)
+            log("Native pointer drags split Containers and Chat, with a neutral center")
+        }
+
+        private static func dragWorkspaceTab(_ panel: ProjectPanel, to position: CGPoint, preview: ProjectSplitEdge?,
+                                             window: NSWindow) async throws {
+            guard let root = window.contentView, let workspace = marker(in: root, named: "workspace-content"),
+                  let tab = marker(in: root, named: "workspace-tab-" + panel.rawValue.lowercased()) else {
+                throw DriverError("Could not find the workspace and \(panel.title) tab for dragging")
+            }
+            tab.scrollToVisible(tab.bounds)
+            try await pause(0.15)
+            let start = tab.convert(NSPoint(x: tab.bounds.width * 0.36, y: tab.bounds.midY), to: nil)
+            let area = workspace.convert(workspace.bounds, to: nil)
+            let end = NSPoint(x: area.minX + area.width * position.x, y: area.minY + area.height * position.y)
+            let hit = root.hitTest(root.superview?.convert(start, from: nil) ?? start)
+            func send(_ type: NSEvent.EventType, at point: NSPoint) throws {
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 300, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else {
+                    throw DriverError("Could not create the workspace drag event")
+                }
+                window.sendEvent(event)
+            }
+            try send(.leftMouseDown, at: start)
+            try send(.leftMouseDragged, at: end)
+            try await pause(0.3)
+            let visibleEdges = ProjectSplitEdge.allCases.filter { marker(in: root, named: "workspace-split-preview-" + $0.rawValue) != nil }
+            try send(.leftMouseUp, at: end)
+            try await pause(0.3)
+            guard visibleEdges == (preview.map { [$0] } ?? []),
+                  ProjectSplitEdge.allCases.allSatisfy({ marker(in: root, named: "workspace-split-preview-" + $0.rawValue) == nil }) else {
+                throw DriverError("The split preview did not follow or clear after the \(panel.title) drag. "
+                                  + "Source: \(String(describing: hit.map { type(of: $0) })), preview: \(visibleEdges)")
+            }
         }
 
         static func editSpaceUI(name: String, color: String, editing id: UUID? = nil, model: AppModel) async throws {
@@ -886,8 +943,8 @@
             return view.subviews.lazy.compactMap { pdfView(in: $0) }.first
         }
 
-        static func snapshot(to path: String, title: String?, sheet: Bool = false) throws {
-            let target = title.flatMap { title in NSApp.windows.first { title.isEmpty ? $0.title.isEmpty : $0.title.contains(title) } } ?? window()
+        static func snapshot(to path: String, title: String?, sheet: Bool = false, windowOverride: NSWindow? = nil) throws {
+            let target = windowOverride ?? title.flatMap { title in NSApp.windows.first { title.isEmpty ? $0.title.isEmpty : $0.title.contains(title) } } ?? window()
             let capture = sheet ? target?.attachedSheet : target
             guard let view = capture?.contentView?.superview ?? capture?.contentView,
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)

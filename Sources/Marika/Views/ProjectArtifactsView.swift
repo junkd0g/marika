@@ -133,8 +133,8 @@ struct ProjectArtifactsView: View {
             defer { launching = false }
             do {
                 let session = try await model.launchAgent(in: project, agent: model.selectedSession?.agent ?? .codex,
-                    settings: AgentSettings(model: model.selectedSession?.model, mode: .plan),
-                    prompt: creation == "Plan" ? "Plan this task only; do not change files. Inspect the code, propose changes with concrete file references, risks, and verification steps. Publish a Plan with project_publish_artifact, then stop for review.\n\n" + task : "Create a " + creation + " deliverable for this request. Inspect project knowledge and relevant sources. Do not edit project files. Use project_publish_deliverable with kind " + creation + ". Publish useful content, cite evidence actually retrieved, and state uncertainties. Spreadsheet cells are literal text; compute necessary values explicitly. Keep slide bullets concise and put supporting details in notes.\n\n" + String(task.prefix(6000)), isolated: false)
+                    settings: AgentSettings(mode: .plan),
+                    prompt: creation == "Plan" ? "Plan this task only; do not change files. Inspect the code, propose changes with concrete file references, risks, and verification steps. Publish a Plan with project_publish_artifact, then stop for review.\n\n" + task : "Create a " + creation + " deliverable for this request. Inspect project knowledge and relevant sources. Do not edit project files. Use project_publish_deliverable with kind " + creation + ". Publish useful content, cite evidence actually retrieved, and state uncertainties. Spreadsheet cells are literal text; compute necessary values explicitly. Keep slide bullets concise and put supporting details in notes.\n\n" + String(task.prefix(6000)), isolated: false, modelWorkflow: .artifacts)
                 model.experienceProjectID = nil
                 model.openAgentChat(session.id)
             } catch { self.error = error.localizedDescription }

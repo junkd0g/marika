@@ -1,5 +1,23 @@
 import Foundation
 
+public enum APIRequestProtocol: String, CaseIterable, Identifiable, Sendable {
+    case http = "HTTP", graphQL = "GraphQL", grpc = "gRPC"
+    public var id: String { rawValue }
+
+    public func makeRequest(name: String, baseURL: String, path: String) -> APIEndpoint {
+        switch self {
+        case .http:
+            APIEndpoint(name: name, method: "GET", path: path, source: "", target: baseURL, manualID: UUID())
+        case .graphQL:
+            APIEndpoint(name: name, method: "GRAPHQL", path: path, source: "", body: "query { __typename }",
+                        target: baseURL, variables: "{}", manualID: UUID())
+        case .grpc:
+            APIEndpoint(name: name, method: "GRPC", path: path, source: "", body: "{}",
+                        target: baseURL, manualID: UUID())
+        }
+    }
+}
+
 public struct APIEndpoint: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var method: String
@@ -15,7 +33,10 @@ public struct APIEndpoint: Codable, Hashable, Sendable, Identifiable {
     public var note: String?
     /// Values entered in the playground, retained separately from the route template.
     public var pathParameters: [String: String]?
+    public var operationName: String?
+    public var manualID: UUID?
     public var id: String {
+        if let manualID { return "manual:" + manualID.uuidString }
         let route = method + " " + path.components(separatedBy: "?")[0]
         let operation = method == "GRAPHQL" ? route + " " + name : route
         return target.map { operation + " @ " + $0 } ?? operation
@@ -44,6 +65,7 @@ public struct APICollection: Codable, Hashable, Sendable {
             throw AgentError.launchFailed("Provide a base URL with a scheme and host.")
         }
         for entry in endpoints {
+            guard entry.manualID == nil else { throw AgentError.launchFailed("Publish source-backed endpoints only.") }
             _ = try Self.projectFile(entry.source, root: root)
             if entry.method == "GRPC" {
                 guard Self.validRPC(entry.path) else { throw AgentError.launchFailed("Expected package.Service/Method for " + entry.name) }

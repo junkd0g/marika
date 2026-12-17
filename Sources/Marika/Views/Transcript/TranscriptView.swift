@@ -2,40 +2,57 @@ import AppKit
 import MarikaCore
 import SwiftUI
 
-/// What the transcript draws: messages, and runs of agent activity grouped between them.
+/// An agent reply keeps its identity as activity arrives and the answer starts streaming.
 enum TranscriptRow: Identifiable {
     case message(TranscriptItem)
-    case activity(id: String, items: [TranscriptItem])
+    case reply(id: String, items: [TranscriptItem], isLive: Bool)
 
     var id: String {
         switch self {
         case .message(let item): item.id
-        case .activity(let id, _): id
+        case .reply(let id, _, _): id
         }
     }
 
-    static func build(_ items: [TranscriptItem]) -> [TranscriptRow] {
+    func contains(_ itemID: String) -> Bool {
+        if id == itemID { return true }
+        if case .reply(_, let items, _) = self { return items.contains { $0.id == itemID } }
+        return false
+    }
+
+    static func build(_ items: [TranscriptItem], isLive: Bool) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         var run: [TranscriptItem] = []
+        var boundaryID = "start"
+        var hasAnswer = false
 
-        func flush() {
-            guard let first = run.first else { return }
-            rows.append(.activity(id: "activity-\(first.id)", items: run))
+        func flush(isLive: Bool = false) {
+            guard !run.isEmpty || isLive else { return }
+            rows.append(.reply(id: "reply-\(boundaryID)", items: run, isLive: isLive))
             run.removeAll()
+            hasAnswer = false
         }
 
         for item in items where item.parentToolID == nil {
             switch item.content {
             case .tool(let call) where call.isInternal:
                 continue
+            case .assistant:
+                if hasAnswer {
+                    flush()
+                    boundaryID = item.id
+                }
+                hasAnswer = true
+                run.append(item)
             case .tool, .thinking:
                 run.append(item)
             default:
                 flush()
                 rows.append(.message(item))
+                boundaryID = item.id
             }
         }
-        flush()
+        flush(isLive: isLive)
         return rows
     }
 }
@@ -54,6 +71,7 @@ struct TranscriptView: View {
     @State private var visibleRows = TranscriptView.pageSize
     @State private var historyWindowEnd: Int?
     @State private var highlightedItemID: String?
+    @State private var hasNewReply = false
     /// Whether the view tracks the end of the conversation. Only the user can turn this off, by
     /// scrolling away. SwiftUI's bottom anchor isn't enough here: when rows settle their height
     /// the scroll view can snap back to the top, and asking for `.bottom` again does nothing
@@ -68,8 +86,15 @@ struct TranscriptView: View {
     }
 
     var body: some View {
-        let rows = TranscriptRow.build(session.items)
+        let rows = TranscriptRow.build(session.items, isLive: session.isBusy)
+        let latestReply = session.items.last { item in
+            if case .assistant = item.content { return item.parentToolID == nil }
+            return false
+        }
         let children = Dictionary(grouping: session.items.filter { $0.parentToolID != nil }) { $0.parentToolID ?? "" }
+        let createdTickets = Dictionary(grouping: model.workspace.spaces.flatMap(\.tickets).filter {
+            $0.agentSource?.sessionID == session.id
+        }) { $0.agentSource?.messageID ?? "" }
         let windowEnd = min(rows.count, historyWindowEnd ?? rows.count)
         let windowStart = max(0, windowEnd - visibleRows)
 
@@ -85,11 +110,9 @@ struct TranscriptView: View {
                     Group {
                         switch row {
                         case .message(let item):
-                            MessageRow(item: item, session: session)
-                        case .activity(_, let items):
-                            ActivityGroup(
-                                items: items, children: children, projectID: session.meta.projectID,
-                                isLive: session.isBusy && row.id == rows.last?.id)
+                            MessageRow(item: item, session: session, createdTickets: createdTickets[item.id] ?? [])
+                        case .reply(_, let items, let isLive):
+                            ReplyCard(items: items, children: children, session: session, isLive: isLive)
                         }
                     }
                     .background {
@@ -116,9 +139,7 @@ struct TranscriptView: View {
                         historyWindowEnd = min(rows.count, windowEnd + Self.pageSize)
                         visibleRows += Self.pageSize
                     }.buttonStyle(.link).font(.system(size: 12)).frame(maxWidth: .infinity)
-                } else if session.isBusy {
-                    WorkingIndicator(session: session)
-                } else if let summary = TaskCompletionSummary(items: session.items) {
+                } else if !session.isBusy, let summary = TaskCompletionSummary(items: session.items) {
                     TaskResultsFooter(session: session, summary: summary).id(summary.finishedAt)
                 }
             }
@@ -141,8 +162,9 @@ struct TranscriptView: View {
             endOffset = metrics.endOffset
             let distance = metrics.endOffset - metrics.offset
             isAwayFromBottom = distance > 120
-            if isUserScrolling || ScrollWheelActivity.shared.isRecent {
+            if isUserScrolling || ScrollWheelActivity.shared.isRecent(in: model.windows.window(for: model.windowID)) {
                 isFollowing = distance <= 8
+                if isFollowing { hasNewReply = false }
             } else if isFollowing, distance > 1 {
                 position.scrollTo(y: metrics.endOffset)
             }
@@ -150,10 +172,13 @@ struct TranscriptView: View {
         .onChange(of: session.items.count) { _, _ in
             if case .user = session.items.last?.content { jumpToEnd() }
         }
+        .onChange(of: latestReply) { _, reply in
+            if !isFollowing, reply != nil { hasNewReply = true }
+        }
         .overlay(alignment: .bottom) {
             if isAwayFromBottom || historyWindowEnd != nil {
                 Button(action: jumpToEnd) {
-                    Label("Latest", systemImage: "arrow.down")
+                    Label(hasNewReply ? "New reply below" : "Latest", systemImage: "arrow.down")
                         .font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -171,13 +196,14 @@ struct TranscriptView: View {
         .onAppear { ScrollWheelActivity.shared.start() }
         .task(id: model.chatHistoryFocus?.requestID) {
             guard let focus = model.chatHistoryFocus, focus.sessionID == session.id,
-                  let index = rows.firstIndex(where: { $0.id == focus.itemID }) else { return }
+                  let index = rows.firstIndex(where: { $0.contains(focus.itemID) }) else { return }
+            let rowID = rows[index].id
             isFollowing = false
             historyWindowEnd = min(rows.count, index + Self.pageSize / 2)
             visibleRows = Self.pageSize
-            highlightedItemID = focus.itemID
+            highlightedItemID = rowID
             await Task.yield()
-            if !Task.isCancelled { position.scrollTo(id: focus.itemID, anchor: .center) }
+            if !Task.isCancelled { position.scrollTo(id: rowID, anchor: .center) }
         }
     }
 
@@ -185,9 +211,52 @@ struct TranscriptView: View {
         historyWindowEnd = nil
         visibleRows = Self.pageSize
         highlightedItemID = nil
+        hasNewReply = false
         if model.chatHistoryFocus?.sessionID == session.id { model.chatHistoryFocus = nil }
         isFollowing = true
         withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(y: endOffset) }
+    }
+}
+
+private struct ReplyCard: View {
+    let items: [TranscriptItem]
+    let children: [String: [TranscriptItem]]
+    let session: SessionController
+    let isLive: Bool
+
+    var body: some View {
+        let activity = items.filter {
+            switch $0.content {
+            case .thinking, .tool: true
+            default: false
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles").foregroundStyle(Theme.action)
+                    .frame(width: 25, height: 25)
+                    .background(Theme.action.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                Text(session.meta.agent.shortName).font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 4)
+                if isLive {
+                    WorkingIndicator(session: session, writing: items.last.map {
+                        if case .assistant = $0.content { return true }
+                        return false
+                    } ?? false)
+                }
+            }
+            ForEach(items) { item in
+                if case .assistant(let text) = item.content {
+                    AssistantMessage(text: text, session: session)
+                }
+            }
+            if !activity.isEmpty {
+                ActivityGroup(items: activity, children: children, projectID: session.meta.projectID, isLive: isLive)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline) }
     }
 }
 
@@ -198,16 +267,22 @@ final class ScrollWheelActivity {
     static let shared = ScrollWheelActivity()
 
     private var lastActivity = Date.distantPast
+    private weak var lastWindow: NSWindow?
     private var monitor: Any?
 
-    var isRecent: Bool { Date().timeIntervalSince(lastActivity) < 0.3 }
+    func isRecent(in window: NSWindow?) -> Bool {
+        window != nil && window === lastWindow && Date().timeIntervalSince(lastActivity) < 0.3
+    }
 
     func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             let moved = event.scrollingDeltaY != 0
             MainActor.assumeIsolated {
-                if moved { ScrollWheelActivity.shared.lastActivity = Date() }
+                if moved {
+                    ScrollWheelActivity.shared.lastActivity = Date()
+                    ScrollWheelActivity.shared.lastWindow = event.window
+                }
             }
             return event
         }
@@ -218,20 +293,32 @@ private struct MessageRow: View {
     @Environment(AppModel.self) private var model
     let item: TranscriptItem
     let session: SessionController
+    let createdTickets: [SpaceTicket]
     private var agent: AgentKind { session.meta.agent }
 
     var body: some View {
         switch item.content {
         case .user(let text, let images):
-            UserMessage(text: text, images: images)
-                .help("You · " + item.date.formatted(date: .omitted, time: .shortened))
-        case .assistant(let text):
-            AssistantMessage(text: text, session: session)
+            VStack(alignment: .trailing, spacing: 6) {
+                UserMessage(text: text, images: images)
+                    .help("You · " + item.date.formatted(date: .omitted, time: .shortened))
+                ForEach(createdTickets) { ticket in
+                    Button {
+                        model.openTicket(ticket.id)
+                    } label: {
+                        Label(ticket.key + " · " + ticket.displayTitle, systemImage: "rectangle.3.group")
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(WorkspaceButtonStyle(compact: true))
+                    .help("Open ticket \(ticket.key)")
+                    .background(SpaceContentMarker(name: "chat-created-ticket-" + ticket.id.uuidString))
+                }
+            }
         case .notice(let notice):
             NoticeRow(notice: notice, agent: agent)
         case .turnEnd(let summary):
             TurnEndRow(summary: summary, showsCost: agent == .claude && model.workspace.preferences.claudeBilling == .apiKey)
-        case .tool, .thinking:
+        case .tool, .thinking, .assistant:
             EmptyView()
         }
     }
@@ -366,9 +453,11 @@ private struct TurnEndRow: View {
 
 private struct WorkingIndicator: View {
     let session: SessionController
+    let writing: Bool
 
     private var label: String {
         if session.phase == .waitingForUser { return "Waiting for you" }
+        if writing { return "Writing reply" }
         return session.activity ?? "Working"
     }
 
@@ -380,7 +469,7 @@ private struct WorkingIndicator: View {
                 } else {
                     ProgressView().controlSize(.mini)
                 }
-                Text(label)
+                Text(label).lineLimit(1).help(label)
                 if let start = session.turnStartedAt {
                     Text(Format.duration(seconds: max(0, context.date.timeIntervalSince(start).rounded())))
                         .monospacedDigit()
@@ -388,7 +477,9 @@ private struct WorkingIndicator: View {
                 }
             }
             .font(.system(size: 12))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(session.phase == .waitingForUser ? Theme.attention : Theme.action)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background((session.phase == .waitingForUser ? Theme.attention : Theme.action).opacity(0.10), in: Capsule())
         }
     }
 }

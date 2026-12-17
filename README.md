@@ -1,6 +1,6 @@
 # Marika
 
-**A native macOS workspace for Codex and Claude Code.**
+**A native macOS workspace for Codex, Claude Code, and Google Gemini.**
 
 Keep conversations, code, local previews and agent reviews in one window. Organize projects
 into spaces, open the tools you need as tabs, and return to your work with drafts intact.
@@ -43,9 +43,10 @@ You need **macOS 15 or later**, **Xcode 26.3 or newer**, and at least one instal
 
 - [Codex CLI](https://developers.openai.com/codex/cli) — install and sign in through Codex.
 - [Claude Code](https://code.claude.com/docs/en/overview) — install and sign in through Claude Code.
+- [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli) — install `agy` and sign in with `agy acp --login` to use Gemini in local projects.
 
-Marika launches the official CLIs installed on your Mac. Each conversation can use either
-provider and keeps its own model and permission settings.
+Marika launches the official CLIs installed on your Mac. Choose a provider in Chat. Each
+conversation keeps its own model and permission settings. The App Store edition includes Codex.
 
 ### 2. Build and open Marika
 
@@ -65,7 +66,7 @@ otherwise. You do not need a signing identity to build locally.
 On first launch, the Welcome checklist helps you install and sign in to one agent, choose a
 project folder, and open Chat with **Start Working**. **Explore in Editor** opens the project
 before an agent is connected. Return to the checklist through **Help → Getting Started**.
-If another agent is already ready, **Use Claude/Codex** switches setup to it. CLI sign-in
+If another agent is already ready, the welcome screen offers to switch setup to it. CLI sign-in
 shows waiting and verification progress, with **Check Again** and **Retry Sign In** when needed.
 
 1. Choose **Open Project** or press **⌘O**, then select a folder.
@@ -107,7 +108,7 @@ or use the tab's directional **Split** context-menu actions.
 
 ### From a conversation to working code
 
-Use Claude or Codex per conversation, follow tool activity and approvals, and keep separate
+Choose Claude, Codex, or Gemini per conversation, follow tool activity and approvals, and keep separate
 agent chats within a project. Codex exposes model, reasoning effort and speed as separate
 controls. Search saved messages across projects with **⇧⌘H** and jump to the original message.
 

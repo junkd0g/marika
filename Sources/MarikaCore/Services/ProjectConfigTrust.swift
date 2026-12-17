@@ -2,16 +2,16 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// Fingerprints the configuration Claude can load without running Git or project code.
+/// Fingerprints agent configuration without running Git or project code.
 public enum ProjectConfigTrust {
-    public static func snapshot(from folder: URL) throws -> [String: String] {
+    public static func snapshot(from folder: URL, for agent: AgentKind = .claude) throws -> [String: String] {
         let manager = FileManager.default
         let folder = folder.standardizedFileURL.resolvingSymlinksInPath()
         var ancestors = [folder]
         while let last = ancestors.last, last.path != "/" { ancestors.append(last.deletingLastPathComponent()) }
         let repository = ancestors.first { manager.fileExists(atPath: $0.appendingPathComponent(".git").path) }
         let levels = repository.map { root in Array(ancestors.prefix(through: ancestors.firstIndex(of: root)!)) } ?? [folder]
-        var candidates = ancestors.map { $0.appendingPathComponent(".mcp.json") }
+        var candidates = agent == .claude ? ancestors.map { $0.appendingPathComponent(".mcp.json") } : []
         var settingsRoots = levels
 
         // Linked worktrees can also load settings from the main checkout.
@@ -28,9 +28,12 @@ public enum ProjectConfigTrust {
                 if commonDirectory.lastPathComponent == ".git" { settingsRoots.append(commonDirectory.deletingLastPathComponent()) }
             }
         }
-        candidates += settingsRoots.flatMap { root in
-            [".claude/settings.json", ".claude/settings.local.json"].map { root.appendingPathComponent($0) }
+        let paths: [String] = switch agent {
+        case .claude: [".claude/settings.json", ".claude/settings.local.json"]
+        case .gemini: [".agents/hooks.json", ".agents/mcp_config.json"]
+        case .codex: []
         }
+        candidates += settingsRoots.flatMap { root in paths.map { root.appendingPathComponent($0) } }
         var fingerprints: [String: String] = [:]
         for file in Set(candidates) where manager.fileExists(atPath: file.path) {
             // Unreadable configuration fails closed rather than being silently trusted.

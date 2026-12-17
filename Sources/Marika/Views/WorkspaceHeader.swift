@@ -6,6 +6,7 @@ struct WorkspaceHeader: View {
     @Environment(AppModel.self) private var model
     let project: Project
     let selection: AppModel.ProjectTab
+    let tabDrop: WorkspaceTabDrop
     var activeAgents: Int
     var select: (AppModel.ProjectTab) -> Void
     var launchAgent: () -> Void
@@ -20,7 +21,7 @@ struct WorkspaceHeader: View {
                         .accessibilityLabel(model.showsProjectSidebar ? "Hide projects" : "Show projects")
                         .help(model.showsProjectSidebar ? "Hide projects" : "Show projects")
                     navigation
-                    newViewMenu
+                    newViewMenu(showsTitle: geometry.size.width >= 630)
                     WorkspacePresetMenu(project: project)
                     if geometry.size.width >= 620 {
                         Button { model.showsCommandPalette = true } label: { Image(systemName: "command") }
@@ -91,19 +92,30 @@ struct WorkspaceHeader: View {
         #endif
     }
 
-    private var newViewMenu: some View {
+    private func newViewMenu(showsTitle: Bool) -> some View {
         Menu {
-            ForEach(ProjectPanel.allCases.filter { $0 != .conversation }, id: \.self) { tab in
-                Button { select(tab) } label: {
-                    Label("\(tab.title)  ⌘\(tab.shortcut)", systemImage: tab.symbol)
-                }
-            }
-        } label: { Image(systemName: "plus").frame(width: 24, height: 30) }
+            viewGroup("Build", [.code, .terminal, .design, .agents, .workflows, .iphone])
+            viewGroup("Preview", [.browser, .devices, .containers, .api])
+            viewGroup("Review", [.changes, .qa, .pipelines, .stats, .research, .hosting])
+        } label: {
+            if showsTitle { Label("Add view", systemImage: "plus") }
+            else { Image(systemName: "plus").frame(width: 24, height: 30) }
+        }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("Open a view").help("Open a project view. Drag an open tab to split the workspace.")
         #if DEBUG
             .background(DebugViewMarker(name: "workspace-new-view"))
         #endif
+    }
+
+    private func viewGroup(_ title: String, _ views: [ProjectPanel]) -> some View {
+        Section(title) {
+            ForEach(views, id: \.self) { tab in
+                Button { select(tab) } label: {
+                    Label(tab.title + (tab.hasShortcut ? "  " + tab.shortcutLabel : ""), systemImage: tab.symbol)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var repositoryActions: some View {
@@ -149,6 +161,12 @@ struct WorkspaceHeader: View {
 
     private func tabButton(_ tab: AppModel.ProjectTab) -> some View {
         let selected = selection == tab
+        let drag = WorkspaceTabDrag(projectID: project.id, panel: tab)
+        let interaction = WorkspaceTabInteraction(drop: tabDrop, canSplit: openTabs.count > 1, select: { select(tab) }) { edge in
+            model.splitProjectTab(drag, at: edge)
+        }
+        let shortcut = tab.hasShortcut ? " (\(tab.shortcutLabel))" : ""
+        let help = "\(tab.title)\(shortcut). Middle-click to open; drag to a workspace edge to split."
         let button = HStack(spacing: 4) {
             Button { select(tab) } label: {
                 HStack(spacing: 6) {
@@ -164,8 +182,10 @@ struct WorkspaceHeader: View {
             }
             .buttonStyle(.plain)
             .background(MiddleClickTarget { select(tab) })
-            .onDrag { WorkspaceTabDrag(projectID: project.id, panel: tab).itemProvider() }
-            .help("\(tab.title) (⌘\(tab.shortcut)). Middle-click to open; drag to a workspace edge to split.")
+            .overlay {
+                interaction.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .help(help)
             .accessibilityLabel(tab.title + " tab")
             .accessibilityAddTraits(selected ? [.isSelected] : [])
             if tab != .conversation {
@@ -225,6 +245,10 @@ private extension AppModel.ProjectTab {
         case .design: "square.on.circle"
         case .containers: "shippingbox"
         case .qa: "checklist"
+        case .devices: "iphone"
+        case .iphone: "swift"
+        case .workflows: "arrow.triangle.branch"
+        case .hosting: "point.3.connected.trianglepath.dotted"
         }
     }
 }

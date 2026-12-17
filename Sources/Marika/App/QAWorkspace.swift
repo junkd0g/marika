@@ -104,7 +104,10 @@ import Observation
 
     func openBrowser() {
         guard let model, let project else { return }
-        _ = model.browser(for: project); model.switchPanel(.qa); model.setSplit(.browser)
+        let window = model.windowModel(for: projectID)
+        if window.selectedProject?.id != projectID { window.openProject(project, tab: .qa) }
+        else { window.switchPanel(.qa) }
+        window.setSplit(.browser)
         let browser = model.browser(for: project)
         if browser.selectedPage?.url == nil, !data.url.isEmpty { browser.navigate(data.url) }
     }

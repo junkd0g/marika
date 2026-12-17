@@ -8,6 +8,10 @@ public enum ProjectSpaceColor: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum SpaceSidebarShortcut: String, CaseIterable, Codable, Sendable {
+    case attention, notes, tickets, design, containers, api, usage
+}
+
 public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
     public static let personalID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     public static let symbols = ["square.grid.2x2.fill", "briefcase.fill", "house.fill", "hammer.fill", "sparkles", "leaf.fill", "book.fill", "globe"]
@@ -23,11 +27,13 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
     public var ticketPrefix: String
     public var nextTicketNumber: Int
     public var section: SpaceSection
+    public private(set) var sidebarShortcuts: [SpaceSidebarShortcut]
 
     public init(id: UUID = UUID(), name: String, color: ProjectSpaceColor = .blue,
                 symbol: String = "square.grid.2x2.fill", lastProjectID: UUID? = nil,
                 notes: [SpaceNote] = [], tickets: [SpaceTicket] = [], ticketPrefix: String? = nil,
-                nextTicketNumber: Int = 1, section: SpaceSection = .projects) {
+                nextTicketNumber: Int = 1, section: SpaceSection = .projects,
+                sidebarShortcuts: [SpaceSidebarShortcut] = []) {
         self.id = id
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         self.name = trimmed.isEmpty ? "Untitled space" : trimmed
@@ -35,6 +41,8 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
         self.symbol = Self.symbols.contains(symbol) ? symbol : Self.symbols[0]
         self.lastProjectID = lastProjectID
         self.notes = notes; self.tickets = tickets; self.section = section
+        var seen = Set<SpaceSidebarShortcut>()
+        self.sidebarShortcuts = (sidebarShortcuts + SpaceSidebarShortcut.allCases).filter { seen.insert($0).inserted }
         let derived = String(self.name.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(6))
         // Collision suffixes are part of the saved identity, including after reordering.
         let prefix = (ticketPrefix ?? derived).uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
@@ -53,12 +61,27 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
                   tickets: try values.decodeIfPresent([SpaceTicket].self, forKey: .tickets) ?? [],
                   ticketPrefix: try values.decodeIfPresent(String.self, forKey: .ticketPrefix),
                   nextTicketNumber: try values.decodeIfPresent(Int.self, forKey: .nextTicketNumber) ?? 1,
-                  section: try values.decodeIfPresent(SpaceSection.self, forKey: .section) ?? .projects)
+                  section: try values.decodeIfPresent(SpaceSection.self, forKey: .section) ?? .projects,
+                  sidebarShortcuts: (try values.decodeIfPresent([String].self, forKey: .sidebarShortcuts) ?? [])
+                      .compactMap(SpaceSidebarShortcut.init(rawValue:)))
+    }
+
+    public mutating func moveSidebarShortcut(_ shortcut: SpaceSidebarShortcut, to target: SpaceSidebarShortcut) {
+        guard shortcut != target,
+              let source = sidebarShortcuts.firstIndex(of: shortcut),
+              let destination = sidebarShortcuts.firstIndex(of: target) else { return }
+        sidebarShortcuts.remove(at: source)
+        sidebarShortcuts.insert(shortcut, at: destination)
     }
 }
 
 extension Workspace {
     public var selectedSpace: ProjectSpace { spaces.first { $0.id == selectedSpaceID } ?? spaces.first ?? .personal }
+
+    public mutating func moveSidebarShortcut(_ shortcut: SpaceSidebarShortcut, to target: SpaceSidebarShortcut, in spaceID: UUID) {
+        guard let index = spaces.firstIndex(where: { $0.id == spaceID }) else { return }
+        spaces[index].moveSidebarShortcut(shortcut, to: target)
+    }
 
     public func projects(in spaceID: UUID) -> [Project] { projects.filter { $0.spaceID == spaceID } }
 

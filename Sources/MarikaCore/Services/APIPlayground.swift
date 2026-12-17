@@ -8,6 +8,9 @@ public struct APIRequestDraft: Equatable, Sendable {
     public var headers: String
     public var body: String
     public var variables: String
+    public var operationName: String
+    public var protoFile: String
+    public var protoImportPaths: String
     public var pathParameters: [String: String]
     public var comparisonBaseURL = ""
 
@@ -18,6 +21,9 @@ public struct APIRequestDraft: Equatable, Sendable {
         headers = (endpoint.headers ?? [:]).sorted { $0.key < $1.key }.map { $0.key + ": " + $0.value }.joined(separator: "\n")
         body = endpoint.body ?? ""
         variables = endpoint.variables ?? "{}"
+        operationName = endpoint.operationName ?? ""
+        protoFile = endpoint.protoFile ?? ""
+        protoImportPaths = endpoint.importPaths?.joined(separator: "\n") ?? ""
         pathParameters = endpoint.pathParameters ?? [:]
     }
 
@@ -27,7 +33,17 @@ public struct APIRequestDraft: Equatable, Sendable {
         result.pathParameters = pathParameters.isEmpty ? nil : pathParameters
         result.headers = try APICollection.parseHeaders(headers)
         result.body = body
-        if method == "GRAPHQL" { result.variables = variables }
+        if method == "GRAPHQL" {
+            result.variables = variables
+            let name = operationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.operationName = name.isEmpty ? nil : name
+        }
+        if method == "GRPC" {
+            let file = protoFile.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.protoFile = file.isEmpty ? nil : file
+            result.importPaths = protoImportPaths.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
         return result
     }
 
@@ -93,6 +109,10 @@ public struct APIRequestDraft: Equatable, Sendable {
         if let error = bodyValidationError { errors.append(error) }
         if method == "GRAPHQL" {
             if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { errors.append("Enter a GraphQL operation.") }
+            let name = operationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, name.range(of: #"^[_A-Za-z][_0-9A-Za-z]*$"#, options: .regularExpression) == nil {
+                errors.append("Enter a valid GraphQL operation name.")
+            }
             let json = variables.trimmingCharacters(in: .whitespacesAndNewlines)
             if (try? JSONSerialization.jsonObject(with: Data((json.isEmpty ? "{}" : json).utf8))) as? [String: Any] == nil {
                 errors.append("GraphQL variables must be a JSON object.")
@@ -172,16 +192,27 @@ public struct APIResponsePreview: Equatable, Sendable {
     public private(set) var isConnectionFailure = false
     public var bodyBytes: Int { body.utf8.count }
 
-    public init(output: String) {
+    public init(output: String, method: String? = nil) {
         raw = output
         let boundary = output.range(of: "\n\n")
         let head = boundary.map { String(output[..<$0.lowerBound]) } ?? output
         let lines = head.components(separatedBy: "\n")
-        status = lines.first ?? "Response"
+        let transportStatus = lines.first ?? "Response"
         headers = lines.dropFirst().joined(separator: "\n")
-        body = boundary.map { String(output[$0.upperBound...]) } ?? ""
-        if status.hasPrefix("HTTP "), let code = Int(status.split(separator: " ").dropFirst().first ?? "") { isFailure = code >= 400 }
-        else { isFailure = status.hasPrefix("gRPC Failed") }
+        let payload = boundary.map { String(output[$0.upperBound...]) } ?? ""
+        body = payload
+        let graphQLErrors: Int
+        if method == "GRAPHQL", let response = try? JSONValue(parsing: Data(payload.utf8)) {
+            graphQLErrors = response["errors"]?.array?.count ?? 0
+        } else { graphQLErrors = 0 }
+        if graphQLErrors > 0 {
+            status = transportStatus + " · " + (graphQLErrors == 1 ? "1 GraphQL error" : "\(graphQLErrors) GraphQL errors")
+            isFailure = true
+        } else {
+            status = transportStatus
+            if status.hasPrefix("HTTP "), let code = Int(status.split(separator: " ").dropFirst().first ?? "") { isFailure = code >= 400 }
+            else { isFailure = status.hasPrefix("gRPC Failed") }
+        }
     }
 
     public init(error: String, cancelled: Bool = false) {
