@@ -55,12 +55,12 @@
             case "toolSection":
                 guard let sheet = window()?.attachedSheet, let content = sheet.contentView,
                       let picker = marker(in: content, named: "project-tool-sections") else { throw DriverError("Project settings not open") }
-                try click(picker, in: sheet, fractionX: (CGFloat(step["index"]?.int ?? 0) + 0.5) / 4)
+                try await click(picker, in: sheet, fractionX: (CGFloat(step["index"]?.int ?? 0) + 0.5) / 4)
                 try await pause(0.2)
             case "gitStageHunk":
                 guard let window = window(), let view = window.contentView,
                       let button = marker(in: view, named: "git-hunk-stage-0") else { throw DriverError("Hunk action not found") }
-                try click(button, in: window)
+                try await click(button, in: window)
                 try await pause(0.5)
             case "terminalTest":
                 guard let project = model.selectedProject else { throw DriverError("No project") }
@@ -99,7 +99,7 @@
             case "statsGenerate":
                 guard let window = window(), let content = window.contentView,
                       let button = marker(in: content, named: "stats-run-review") else { throw DriverError("Review button not found") }
-                try click(button, in: window)
+                try await click(button, in: window)
                 try await pause(0.3)
                 guard let project = model.selectedProject, let id = model.project(id: project.id)?.statsAgentID else { throw DriverError("Review agent missing") }
                 for _ in 0..<240 where model.controllers[id]?.isBusy == true {
@@ -130,10 +130,25 @@
                 throw DriverError("Unexpected visibility for " + name)
             case "clickMarker":
                 let name = step["name"]?.string ?? ""
-                guard let target = NSApp.windows.filter(\.isVisible).compactMap({ window in window.contentView.flatMap { marker(in: $0, named: name) }.map { (window, $0) } }).first else { throw DriverError("Missing UI element: " + name) }
-                if step["scroll"]?.bool == true { target.1.scrollToVisible(target.1.bounds); try await pause(0.15) }
-                try click(target.1, in: target.0, fractionX: CGFloat(step["fraction"]?.double ?? 0.5))
-                try await pause(0.3)
+                for _ in 0..<40 {
+                    let ordered = NSApp.orderedWindows
+                    let panels = NSApp.windows.filter { !ordered.contains($0) }
+                    for window in ordered + panels where window.isVisible {
+                        guard let root = window.contentView else { continue }
+                        root.layoutSubtreeIfNeeded()
+                        guard let target = marker(in: root, named: name), target.window === window else { continue }
+                        if step["scroll"]?.bool == true { target.scrollToVisible(target.bounds); try await pause(0.15) }
+                        let bounds = target.convert(target.bounds, to: nil)
+                        try await pause(0.05)
+                        guard target.window === window, marker(in: root, named: name) === target,
+                              target.convert(target.bounds, to: nil) == bounds else { continue }
+                        try await click(target, in: window, fractionX: CGFloat(step["fraction"]?.double ?? 0.5))
+                        try await pause(0.3)
+                        return true
+                    }
+                    try await pause(0.05)
+                }
+                throw DriverError("Missing UI element: " + name)
             case "captureMarker":
                 let name = step["name"]?.string ?? ""
                 guard let target = NSApp.windows.first(where: { $0.contentView.flatMap { marker(in: $0, named: name) } != nil }) else { throw DriverError("Capture target not found") }
@@ -152,6 +167,9 @@
                 guard let main = window() else { throw DriverError("No main window") }
                 let desired = step["enabled"]?.bool ?? true
                 if main.styleMask.contains(.fullScreen) != desired {
+                    NSApp.activate()
+                    main.makeKeyAndOrderFront(nil)
+                    try await pause(0.2)
                     let transition = WindowTransition()
                     let observer = NotificationCenter.default.addObserver(forName: desired ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification, object: main, queue: .main) { _ in
                         MainActor.assumeIsolated { transition.finished = true }

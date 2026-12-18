@@ -51,6 +51,8 @@ steps = [s('wait', seconds=1), s('agentsMock', seconds=.1), s('composerMock'),
          s('shot', path=str(root / 'chat-narrow.png')),
          s('settings', serviceTier='ultrafast'), s('state'),
          s('appearance', dark=False), s('wait', seconds=.2), s('uiState'), s('shot', path=str(root / 'chat-light.png')),
+         s('split', panel='Code', stacked=False), s('draft', text='A compact split pane.'),
+         s('wait', seconds=.3), s('uiState'), s('split'),
          s('checkpoint'), s('quit')]
 lines = run('layout-and-speed', steps)
 assert [state['serviceTier'] for state in records(lines, 'state')] == ['priority', 'ultrafast']

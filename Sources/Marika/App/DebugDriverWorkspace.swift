@@ -12,7 +12,7 @@
                 try await pause(0.2)
                 guard let window = window(), let root = window.contentView,
                       let picker = marker(in: root, named: "research-sections") else { throw DriverError("Research sections not found") }
-                try click(picker, in: window, fractionX: (CGFloat(step["index"]?.int ?? 0) + 0.5) / 3)
+                try await click(picker, in: window, fractionX: (CGFloat(step["index"]?.int ?? 0) + 0.5) / 3)
                 try await pause(0.2)
             case "sixLayout":
                 try await DebugWorkspaceSixChecks.layout(model, name: step["name"]?.string ?? "Design")
@@ -94,7 +94,7 @@
                 guard let window = window(), let view = window.contentView,
                       let marker = marker(in: view, named: "workspace-tab-" + (step["tab"]?.string?.lowercased() ?? ""))
                 else { throw DriverError("project tab control not found") }
-                try click(marker, in: window)
+                try await click(marker, in: window)
             case "projectTabState":
                 guard let meta = model.selectedSession else { throw DriverError("no selected session") }
                 log("project tab \(model.projectTabs[meta.projectID]?.rawValue ?? "Conversation") browser=\(model.projectRuntimeTools[meta.projectID]?.browser != nil)")
@@ -155,7 +155,7 @@
                     guard targetWindow.makeFirstResponder(editor) else { throw DriverError("Ticket description did not receive focus") }
                     try await pause(0.1)
                 } else {
-                    try click(target, in: targetWindow); try await pause(0.1)
+                    try await click(target, in: targetWindow); try await pause(0.1)
                 }
                 guard let field = targetWindow.firstResponder as? NSTextView else { throw DriverError("Space text field is not focused: " + name) }
                 field.insertText(step["text"]?.string ?? "", replacementRange: NSRange(location: 0, length: (field.string as NSString).length))
@@ -166,7 +166,7 @@
             case "noteTicketSelect":
                 guard let main = window(), let root = main.contentView,
                       let name = step["name"]?.string, let target = marker(in: root, named: name) else { throw DriverError("Note selection target missing") }
-                try click(target, in: main); try await pause(0.1)
+                try await click(target, in: main); try await pause(0.1)
                 guard let field = main.firstResponder as? NSTextView, field.isFieldEditor else { throw DriverError("Note field editor missing") }
                 let selected = step["text"]?.string ?? field.string
                 let range = (field.string as NSString).range(of: selected)
@@ -248,7 +248,7 @@
                 root.layoutSubtreeIfNeeded()
                 guard let row = marker(in: root, named: "project-row-" + project.id.uuidString) else { throw DriverError("project row disappeared") }
                 row.scrollToVisible(row.bounds)
-                try click(row, in: window)
+                try await click(row, in: window)
                 for _ in 0..<40 {
                     if model.selectedProject?.id == project.id { return true }
                     try await pause(0.05)

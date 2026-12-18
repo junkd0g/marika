@@ -110,9 +110,15 @@
                 try await testMarkdown(step, model)
             case "editorPopoverShot":
                 let name = step["name"]?.string ?? "editor-settings-panel"
-                guard let mark = NSApp.windows.compactMap({ $0.contentView.flatMap { marker(in: $0, named: name) } }).first,
-                      let view = mark.window?.contentView,
-                      let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw DriverError("Popover not found") }
+                var popoverView: NSView?
+                for _ in 0..<40 {
+                    let mark = NSApp.windows.compactMap { $0.contentView.flatMap { marker(in: $0, named: name) } }.first
+                    if let view = mark?.window?.contentView { popoverView = view; break }
+                    try await pause(0.05)
+                }
+                guard let view = popoverView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                    throw DriverError("Popover not found: " + name)
+                }
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 guard let data = bitmap.representation(using: .png, properties: [:]) else { throw DriverError("Popover image failed") }
                 try data.write(to: URL(fileURLWithPath: step["path"]?.string ?? "popover.png"))

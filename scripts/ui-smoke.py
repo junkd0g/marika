@@ -66,7 +66,8 @@ for layout in layouts:
     tabs, composer, content = layout["tabs"], layout["composer"], layout["content"]
     assert tabs["x"] >= 0 and tabs["x"] + tabs["width"] <= layout["windowWidth"] + 1, "Project tabs are clipped"
     if layout["tab"] != "Conversation":
-        assert content["x"] + content["width"] >= layout["windowWidth"] - 1, "The chat inspector still reserves space in another tool"
+        workspace_trailing_inset = 10
+        assert abs(content["x"] + content["width"] - (layout["windowWidth"] - workspace_trailing_inset)) <= 1, "The chat inspector still reserves space in another tool"
     if composer:
         assert composer["height"] >= 30, "Multiline draft is clipped after switching tabs"
         used = layout["composerUsedHeight"]

@@ -79,10 +79,18 @@ import MarikaCore
             try await rejected { try await model.acceptTicketResult(ticket.id) }
             model.updateSpaceNote(note.id, in: location.spaceID) { $0.blocks = note.blocks }
         case "restored":
-            let checks = model.taskVerification(for: work.sessionID); await checks.refreshFreshness()
+            let checks = model.taskVerification(for: work.sessionID)
+            await checks.refreshFreshness()
+            for _ in 0..<100 {
+                guard checks.status == .checking else { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
             guard ticket.work?.count == 2, ticket.work?.first?.result?.outcome == .failed, ticket.status == .inProgress,
                   work.result?.changedFiles == ["README.md"], controller.meta.taskVerification?.succeeded == true,
-                  model.ticketAcceptanceIssue(ticket) == nil else { throw TicketWorkError("Saved work did not restore for review: " + (model.ticketAcceptanceIssue(ticket)?.message ?? "unknown")) }
+                  model.ticketAcceptanceIssue(ticket) == nil else {
+                throw TicketWorkError("Saved work did not restore for review (\(checks.label)): "
+                    + (model.ticketAcceptanceIssue(ticket)?.message ?? "unknown"))
+            }
             let file = model.store.root.appendingPathComponent("workspace.json"), backup = model.store.root.appendingPathComponent("qa-acceptance.saved")
             try FileManager.default.moveItem(at: file, to: backup)
             try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)

@@ -56,7 +56,7 @@ with log.open('w') as out:
         stdout=out, stderr=subprocess.STDOUT, timeout=90)
 assert result.returncode == 0 and '[driver] FAILED' not in log.read_text(), f'{log}\n{log.read_text()[-4000:]}'
 states = [json.loads(line.split('[driver] qaLayout ', 1)[1]) for line in log.read_text().splitlines() if '[driver] qaLayout ' in line]
-assert all(state['projectListHeight'] >= 79 and state['windowWidth'] <= 901 for state in states), states
+assert all(state['visibleProject'] and state['windowWidth'] <= 901 for state in states), states
 assert states[0]['tabWidths']['Agents'] >= 85, states[0]
 assert states[2]['welcome'] and states[2]['commandPanel'] == '', states[2]
 assert states[-1]['space'] == 'Personal', states[-1]

@@ -48,7 +48,10 @@ enum DebugDesignVisualChecks {
             capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
             capture.arguments = ["-x", "-o", "-l\(window.windowNumber)", url.path]
             try capture.run(); capture.waitUntilExit()
-            guard capture.terminationStatus == 0, let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
+            if capture.terminationStatus != 0 {
+                try DebugDriver.snapshot(to: url.path, title: nil)
+            }
+            guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
                 throw DesignToolError("Native Design screenshot failed")
             }
             let sx = Double(bitmap.pixelsWide) / window.frame.width

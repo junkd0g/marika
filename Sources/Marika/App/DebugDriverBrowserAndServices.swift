@@ -73,7 +73,7 @@
                       let project = model.selectedProject, let api = model.projectRuntimeTools[project.id]?.api,
                       let id = api.selectedRequestID else { throw DriverError("Send control not found") }
                 let previous = api.result(for: id)?.id
-                try click(button, in: window)
+                try await click(button, in: window)
                 let failure = step["failure"]?.bool == true
                 for _ in 0..<100 {
                     if let result = api.result(for: id), result.id != previous {
@@ -125,14 +125,17 @@
             case "qaLayoutState":
                 guard let main = window(), let root = main.contentView else { throw DriverError("No QA window") }
                 root.layoutSubtreeIfNeeded()
-                let projectList = marker(in: root, named: "sidebar-project-list")
+                let visibleProject = model.spaceProjects.contains { project in
+                    guard let row = marker(in: root, named: "project-row-" + project.id.uuidString) else { return false }
+                    return row.visibleRect.height >= row.bounds.height - 1
+                }
                 let widths = Dictionary(uniqueKeysWithValues: ProjectPanel.allCases.compactMap { panel -> (String, CGFloat)? in
                     guard let tab = marker(in: root, named: "workspace-tab-" + panel.rawValue.lowercased()) else { return nil }
                     return (panel.rawValue, tab.bounds.width)
                 })
                 let state: [String: Any] = ["space": model.selectedSpace.name, "section": model.selectedSpace.section.rawValue,
                     "welcome": model.showsWelcome, "commandPanel": model.commandPanel?.rawValue ?? "",
-                    "windowWidth": root.bounds.width, "projectListHeight": projectList.map { min($0.bounds.height, $0.visibleRect.height) } ?? 0,
+                    "windowWidth": root.bounds.width, "visibleProject": visibleProject,
                     "tabWidths": widths]
                 log("qaLayout " + String(decoding: try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), as: UTF8.self))
             case "browserOpen", "browserTool", "browserMCP", "browserJS", "browserAttach", "browserState", "browserWait", "browserViewport", "browserNewTab", "browserCheck", "browserFind", "browserMoveTab", "browserPrepareDownload", "browserSaveDownload":
