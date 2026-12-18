@@ -36,7 +36,7 @@ def run(name, steps):
     return [json.loads(line.split('[driver] spaceContent ', 1)[1]) for line in log.read_text().splitlines() if '[driver] spaceContent ' in line]
 
 
-states = run('content', [s('wait', seconds=1), s('agentsMock'), s('size', width=1240, height=820),
+states = run('content', [s('wait', seconds=1), s('agentsMock'), s('size', width=1240, height=940),
     s('clickMarker', name='space-open-notes'), s('clickMarker', name='space-note-new'),
     s('spaceContentText', name='space-note-title', text='Personal ideas'),
     s('spaceNoteBlock', kind='Heading', text='What to build'),
@@ -66,7 +66,7 @@ assert states[4]['tickets'][0]['title'] == 'Improve the login screen' and states
 assert states[4]['tickets'][0]['status'] == 'In Progress' and states[4]['tickets'][0]['priority'] == 'High', states
 saved = json.loads((data / 'workspace.json').read_text())
 assert saved['spaces'][1]['section'] == 'Tickets' and saved['spaces'][1]['tickets'][0]['body'].startswith('## Acceptance'), saved
-restored = run('restart', [s('wait', seconds=1), s('spaceContentState'),
+restored = run('restart', [s('wait', seconds=1), s('size', width=1240, height=940), s('spaceContentState'),
     s('spaceSwitch', name='Personal'), s('spaceContentState'),
     s('clickMarker', name='space-open-tickets'), s('spaceContentState'),
     s('clickMarker', name='space-ticket-new'), s('spaceContentText', name='space-ticket-title', text='A separate ticket'),
