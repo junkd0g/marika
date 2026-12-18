@@ -14,7 +14,8 @@ Changes apply to the next turn in chats that use the default.
 
 ## Spaces and project navigation
 
-Click the current Space name at the top of the sidebar to switch Spaces. Use **…** to manage the Space.
+Click any Space at the top of the sidebar to switch to it. Use **+** to create a Space and **…** to manage the active one.
+Use **Control-Option-Left** or **Control-Option-Right** to move between Spaces with the keyboard.
 Each space remembers its last project, chat, and editor state. New
 projects belong to the current space. The folder picker names the destination and shows other
 spaces that already have the selected folder. Each space keeps its own conversation for it.

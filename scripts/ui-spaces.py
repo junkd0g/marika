@@ -33,7 +33,6 @@ def step(op, **values):
 
 def run(name, steps):
     script, log = root / (name + '.json'), root / (name + '.log')
-    # Make room for both rows when a step switches between Spaces.
     script.write_text(json.dumps([step('size', width=1240, height=940), *steps]))
     with log.open('w') as output:
         result = subprocess.run([str(repo / '.build/debug/Marika')],
@@ -96,4 +95,18 @@ assert original['id'] == projects[0]['id'] and original['conversationSessionID']
 assert added['id'] != original['id'], added
 assert [session['id'] for session in saved['sessions'] if session['projectID'] == added['id']] == [added['conversationSessionID']], added
 assert restored[2]['drafts'][sessions[0]['id']] == 'Keep this Personal draft.', restored
-print('Spaces controls, shortcut dragging, project scoping, shared folders, drafts and restart passed. Screenshots and logs:', root)
+
+# A single click must work without opening a picker or scrolling the target into view.
+run('fourth-space', [step('wait', seconds=1), step('spaceCreate', name='Sandbox', color='teal'), step('quit')])
+spaces = json.loads((data / 'workspace.json').read_text())['spaces']
+ids = {space['name']: space['id'].upper() for space in spaces}
+order = ['Personal', 'Ideas', 'Studio', 'Sandbox', 'Personal']
+steps = [step('wait', seconds=1), step('size', width=900, height=600), step('appearance', dark=False)]
+for name in order:
+    steps.extend([step('clickMarker', name='space-switch-' + ids[name]), step('spacesState')])
+steps.extend([step('shot', path=str(root / 'four-spaces.png')), step('quit')])
+direct = run('one-click', steps)
+assert [state['selectedSpace'] for state in direct] == order, direct
+assert [state['selectedProject'] for state in direct] == ['Studio', 'Studio', 'Research', '', 'Studio'], direct
+assert direct[-1]['drafts'][sessions[0]['id']] == 'Keep this Personal draft.', direct
+print('One-click switching, Space controls, shortcut dragging, shared folders, drafts and restart passed. Screenshots and logs:', root)

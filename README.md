@@ -87,7 +87,7 @@ for the behavior implemented by each runtime.
 
 **Home** shows work in progress, requests for your attention and recent conversations across a Space.
 Open a project's **Overview** to see its tickets, configure its Software Factory team or resume a draft.
-Click the Space name at the top of the sidebar to switch Spaces. Each Space remembers its last project.
+Click a Space in the sidebar to switch to it. Each Space remembers its last project.
 Right-click a project to move it to another Space.
 
 Each space also has **Notes** with headings, checklists and other editable blocks, and **Tickets**

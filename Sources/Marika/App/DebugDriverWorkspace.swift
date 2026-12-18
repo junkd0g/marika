@@ -117,9 +117,6 @@
                 try await editSpaceUI(name: step["name"]?.string ?? "Work", color: step["color"]?.string ?? "teal", model: model)
             case "spaceSwitch":
                 guard let space = model.workspace.spaces.first(where: { $0.name == step["name"]?.string }) else { throw DriverError("Space not found") }
-                if let root = window()?.contentView, marker(in: root, named: "space-create") == nil {
-                    try await run(["op": "clickMarker", "name": "space-selector"], model)
-                }
                 if let root = window()?.contentView, let row = marker(in: root, named: "space-switch-" + space.id.uuidString) {
                     row.scrollToVisible(row.bounds)
                     try await pause(0.15)

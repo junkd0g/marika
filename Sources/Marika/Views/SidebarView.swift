@@ -3,7 +3,6 @@ import SwiftUI
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
-    @State private var expanded = false
     @State private var collapsedProjects = Set<UUID>()
     @State private var searchText = ""
     @State private var pendingSpaceDeletion: ProjectSpace?
@@ -17,10 +16,8 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            spaceSelector
-            if expanded {
-                SpaceSwitcher(visibleRows: 4, compact: true) { pendingSpaceDeletion = $0 }
-            }
+            SpaceSwitcher { pendingSpaceDeletion = $0 }
+            Divider().padding(.horizontal, 16)
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
                     sidebarAction("Home", symbol: "house", selected: model.landingPage == .home, compact: true) { model.showHome() }
@@ -52,8 +49,7 @@ struct SidebarView: View {
             UsageFooter(compact: true)
         }
         .background(Theme.sidebar)
-        .onChange(of: model.selectedSpace.id) { searchText = ""; expanded = false }
-        .onChange(of: model.showsSpaceEditor) { expanded = false }
+        .onChange(of: model.selectedSpace.id) { searchText = "" }
         .confirmationDialog("Delete “\(pendingSpaceDeletion?.name ?? "")”?", isPresented: Binding(
             get: { pendingSpaceDeletion != nil }, set: { if !$0 { pendingSpaceDeletion = nil } }
         ), titleVisibility: .visible, presenting: pendingSpaceDeletion) { space in
@@ -64,26 +60,6 @@ struct SidebarView: View {
         } message: { space in
             Text("Its projects, notes, tickets and pinned files will move to “\(model.workspace.spaces.first(where: { $0.id != space.id })?.name ?? "another space")”. Your files and conversations are kept.")
         }
-    }
-
-    private var spaceSelector: some View {
-        let space = model.selectedSpace
-        return HStack(spacing: 8) {
-            Button { expanded.toggle() } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: space.symbol).foregroundStyle(space.color.tint)
-                    Text(space.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10)).foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                }.frame(height: 34).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Switch Space").accessibilityLabel("Switch Space, " + space.name)
-                .background(SpaceContentMarker(name: "space-selector"))
-            Menu {
-                SpaceMenuActions(space: space) { pendingSpaceDeletion = $0 }
-            } label: { Image(systemName: "ellipsis").frame(width: 22, height: 24) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("Space options")
-        }.padding(.horizontal, 18).padding(.vertical, 8)
     }
 
     private var projectList: some View {
@@ -248,36 +224,53 @@ private struct SpaceMenuActions: View {
 
 private struct SpaceSwitcher: View {
     @Environment(AppModel.self) private var model
-    let visibleRows: Int
-    let compact: Bool
     let requestDeletion: (ProjectSpace) -> Void
+    private let visibleRows = 4
+    private let rowHeight: CGFloat = 30
+    private let spacing: CGFloat = 2
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack {
-                Text("Spaces").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                Text(String(model.workspace.spaces.count)).font(.system(size: 10)).foregroundStyle(.tertiary)
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Spaces").font(.system(size: 13, weight: .semibold))
+                Text(model.workspace.spaces.count.formatted()).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button { model.showSpaceEditor() } label: { Image(systemName: "plus") }
-                    .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true)).help("New space")
-                    .accessibilityLabel("New space")
-                    #if DEBUG
-                        .background(DebugViewMarker(name: "space-create"))
-                    #endif
-            }.padding(.horizontal, 16)
-            ScrollViewReader { scroll in
-                ScrollView(.vertical) {
-                    VStack(spacing: 5) {
-                        ForEach(model.workspace.spaces) { space in
-                            SpaceSwitchButton(space: space, compact: compact, requestDeletion: requestDeletion).id(space.id)
+                Menu {
+                    SpaceMenuActions(space: model.selectedSpace, requestDeletion: requestDeletion)
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Space options").help("Manage " + model.selectedSpace.name)
+                Button { model.showSpaceEditor() } label: {
+                    Image(systemName: "plus").frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("New Space").help("New Space")
+                .background(SpaceContentMarker(name: "space-create"))
+            }.padding(.leading, 20).padding(.trailing, 12).frame(height: 28)
+            if model.workspace.spaces.count <= visibleRows {
+                rows
+            } else {
+                ScrollViewReader { scroll in
+                    ScrollView(.vertical) { rows }
+                        .frame(height: CGFloat(visibleRows) * (rowHeight + spacing) - spacing)
+                        .onChange(of: model.selectedSpace.id, initial: true) { _, id in
+                            scroll.scrollTo(id, anchor: .center)
                         }
-                    }.padding(.horizontal, 10).padding(.vertical, 2)
-                }.scrollIndicators(.automatic)
-                    .frame(height: CGFloat(min(model.workspace.spaces.count, visibleRows)) * (compact ? 43 : 53) - 1)
-                    .onChange(of: model.selectedSpace.id, initial: true) { _, id in scroll.scrollTo(id, anchor: .center) }
+                }
             }
-        }.padding(.top, compact ? 5 : 10).padding(.bottom, compact ? 5 : 12)
-            .overlay(alignment: .top) { Divider().padding(.horizontal, 16) }
+        }
+        .padding(.vertical, 8)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var rows: some View {
+        VStack(spacing: spacing) {
+            ForEach(model.workspace.spaces) { space in
+                SpaceSwitchButton(space: space, requestDeletion: requestDeletion)
+                    .frame(height: rowHeight).id(space.id)
+            }
+        }.padding(.horizontal, 10)
     }
 }
 
@@ -285,7 +278,6 @@ private struct SpaceSwitchButton: View {
     @Environment(AppModel.self) private var model
     @State private var hovered = false
     let space: ProjectSpace
-    let compact: Bool
     let requestDeletion: (ProjectSpace) -> Void
 
     private var selected: Bool { model.selectedSpace.id == space.id }
@@ -296,32 +288,32 @@ private struct SpaceSwitchButton: View {
     }
 
     var body: some View {
-        Button { model.selectSpace(space.id) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: space.symbol).font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(space.color.tint).frame(width: 32, height: 32)
-                    .background(Theme.surface.opacity(selected ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 9))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(space.name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
-                    Text("\(projectCount) \(projectCount == 1 ? "project" : "projects")")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
+        Button {
+            if !selected { model.selectSpace(space.id) }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: space.symbol).font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(space.color.tint).frame(width: 16)
+                Text(space.name).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 2)
                 if !working.isEmpty {
                     Circle().fill(working.contains { $0.phase == .waitingForUser } ? Theme.attention : .green)
                         .frame(width: 7, height: 7)
                 }
                 if selected {
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
+                } else {
+                    Text(projectCount.formatted()).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: compact ? 38 : 48)
+            .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(selected ? Theme.action : Theme.ink)
             .background(selected ? Theme.selection : hovered ? Theme.surface : .clear,
-                in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Theme.hairline.opacity(0.6) : .clear) }
+                in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).foregroundStyle(Theme.ink).onHover { hovered = $0 }
+        .buttonStyle(.plain).onHover { hovered = $0 }
         .accessibilityLabel(space.name + " space")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .help(space.name + " · \(projectCount) projects" + (working.isEmpty ? "" : " · \(working.count) agents active"))

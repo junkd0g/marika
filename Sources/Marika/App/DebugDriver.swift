@@ -663,9 +663,6 @@
             main.contentView?.layoutSubtreeIfNeeded()
             if let id { model.showSpaceEditor(id); try await pause(0.3) }
             else {
-                if let root = main.contentView, marker(in: root, named: "space-create") == nil {
-                    try await run(["op": "clickMarker", "name": "space-selector"], model)
-                }
                 try await run(["op": "clickMarker", "name": "space-create"], model)
             }
             for _ in 0..<40 where main.attachedSheet == nil { try await pause(0.05) }

@@ -1,7 +1,14 @@
-public let marikaCoreVersion = "0.3.5"
+public let marikaCoreVersion = "0.3.7"
 
 public let marikaReleaseNotes = """
 # What's new
+
+- Switch Spaces in one click at the top of the sidebar. The active Space has a checkmark. Use **+** to create another Space.
+- Start a draft from **Home**, or open a project’s **Overview** to see its tickets and Software Factory team.
+- Assign models to scope, implement, review and test a ticket. Inspect each attempt in **Work** before accepting changes.
+- Save code review drafts and choose how to create your first QA case.
+
+## Earlier previews
 
 - AI usage lists your signed-in providers in the sidebar. Open **Usage → Account limits** to see remaining quota, reset times, and when Marika checked.
 - Your messages sit on the right with a small **You** label and a thin accent line. Agent replies stay on the left.
