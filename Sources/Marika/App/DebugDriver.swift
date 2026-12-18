@@ -633,15 +633,18 @@
             let area = workspace.convert(workspace.bounds, to: nil)
             let end = NSPoint(x: area.minX + area.width * position.x, y: area.minY + area.height * position.y)
             let hit = root.hitTest(root.superview?.convert(start, from: nil) ?? start)
+            clickEventNumber += 1
+            let eventNumber = clickEventNumber
             func send(_ type: NSEvent.EventType, at point: NSPoint) throws {
                 guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                    eventNumber: 300, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else {
+                    eventNumber: eventNumber, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else {
                     throw DriverError("Could not create the workspace drag event")
                 }
-                window.sendEvent(event)
+                NSApp.postEvent(event, atStart: false)
             }
             try send(.leftMouseDown, at: start)
+            try await pause(0.05)
             try send(.leftMouseDragged, at: end)
             try await pause(0.3)
             let visibleEdges = ProjectSplitEdge.allCases.filter { marker(in: root, named: "workspace-split-preview-" + $0.rawValue) != nil }

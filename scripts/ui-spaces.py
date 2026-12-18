@@ -33,7 +33,8 @@ def step(op, **values):
 
 def run(name, steps):
     script, log = root / (name + '.json'), root / (name + '.log')
-    script.write_text(json.dumps(steps))
+    # Make room for both rows when a step switches between Spaces.
+    script.write_text(json.dumps([step('size', width=1240, height=940), *steps]))
     with log.open('w') as output:
         result = subprocess.run([str(repo / '.build/debug/Marika')],
                                 env=dict(os.environ, MARIKA_DATA=str(data), MARIKA_DRIVER=str(script)),
