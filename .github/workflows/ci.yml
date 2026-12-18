@@ -88,11 +88,11 @@ jobs:
 
   native-ui:
     name: Native workflow checks
-    needs: compatibility
-    runs-on: xcode-27
-    timeout-minutes: 30
+    # These tests build their own app and can run on Intel while Apple Silicon checks queue.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -135,7 +135,7 @@ jobs:
           python3 - <<'PY'
           import json, os
           results = json.loads(os.environ['RESULTS'])
-          failed = [name for name, job in results.items() if job['result'] != 'success']
+          failed = [f"{name} ({job['result']})" for name, job in results.items() if job['result'] != 'success']
           if failed:
               raise SystemExit('Required checks did not pass: ' + ', '.join(failed))
           print('Compatibility, signed packaging and native workflows passed.')
