@@ -131,7 +131,7 @@ try:
     run('browser', [
         step('wait', seconds=1), shortcut('3'), step('wait', seconds=.4),
         step('appearance', dark=True), step('shot', path=str(root / 'new-tab-dark.png')),
-        shortcut('l'), step('wait', seconds=.2), step('browserCheck', focusedField='Search or enter address'),
+        shortcut('l', menuTitle='Open Location…'), step('wait', seconds=.2), step('browserCheck', focusedField='Search or enter address'),
         step('browserAddress', text=base + '/index.html'), step('key', code=36), step('browserWait'),
         step('browserCheck', tabs=1, title='Browser Test', history=1),
         shortcut('f'), step('wait', seconds=.3), step('shot', path=str(root / 'find.png')), step('browserCheck', focusedField='Find in page'),

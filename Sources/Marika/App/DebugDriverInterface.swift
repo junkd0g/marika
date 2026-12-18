@@ -323,14 +323,16 @@
                     }
                 }
                 if let menu = NSApp.mainMenu {
-                    log("shortcut " + matchingItems(menu).map { "\($0.title): enabled=\($0.isEnabled)" }.joined(separator: ", "))
+                    let matches = matchingItems(menu)
+                    log("shortcut " + matches.map { "\($0.title): enabled=\($0.isEnabled)" }.joined(separator: ", "))
                     // Synthetic NSMenu events can choose a shifted sibling (e.g.
                     // Search Project instead of Find). Verify the exact binding
                     // and invoke its native action when a check requests it.
                     if step["exactMenu"]?.bool == true {
-                        guard let item = matchingItems(menu).first(where: \.isEnabled), let action = item.action,
+                        let title = step["menuTitle"]?.string
+                        guard let item = matches.first(where: { $0.isEnabled && (title == nil || $0.title == title) }), let action = item.action,
                               NSApp.sendAction(action, to: item.target, from: item)
-                        else { throw DriverError("No enabled menu action for shortcut \(key)") }
+                        else { throw DriverError("No enabled menu action for shortcut \(key)" + (title.map { ": " + $0 } ?? "")) }
                         return true
                     }
                 }
