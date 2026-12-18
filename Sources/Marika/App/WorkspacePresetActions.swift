@@ -4,6 +4,8 @@ import MarikaCore
 extension AppModel {
     func applyViewPreset(_ preset: WorkspaceViewPreset, project: Project) {
         if selectedProject?.id != project.id { openProject(project) }
+        openSpaceSection(.projects)
+        if preset.showsServiceLogs == true { containers(for: project).display = .list }
         updateLayout(preset.applying(to: layout(for: project.id)), for: project.id)
         if let secondary = preset.secondary { selectProjectTab(secondary) }
         selectProjectTab(preset.primary)

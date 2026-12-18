@@ -36,8 +36,10 @@ struct UsageDashboardView: View {
                 header
                 AccountUsageView()
                 Divider()
-                Text("Usage history").font(.headline)
-                filters
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Usage history").font(.headline)
+                    filters
+                }.workspaceCard(padding: 14)
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.attention)
                 }
@@ -53,9 +55,11 @@ struct UsageDashboardView: View {
                         .frame(maxWidth: .infinity, minHeight: 260)
                 } else {
                     summary(report.totals)
+                    Text("Estimates cover only turns with reported costs. Your provider calculates subscription charges separately.")
+                        .font(.callout).foregroundStyle(.secondary)
                     activity(report)
                     comparison(report.models)
-                    Text("Based on saved Marika conversations on this Mac. Costs are provider-reported estimates, not subscription charges. Missing token or cost data is excluded; older results may have no model attribution. Deleting a conversation removes its usage history.")
+                    Text("Based on saved conversations on this Mac. Older results may lack model data. Deleting a conversation removes its usage history.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.padding(24).frame(maxWidth: 1150, alignment: .leading).frame(maxWidth: .infinity)

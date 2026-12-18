@@ -24,7 +24,7 @@ struct AttentionInboxView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            SpaceContentHeader(title: "Needs attention", space: model.selectedSpace) {
+            SpaceContentHeader(title: "Inbox", space: model.selectedSpace) {
                 Text("\(scoped.count) \(scoped.count == 1 ? "update" : "updates")").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
             }
             Divider()
@@ -43,7 +43,15 @@ struct AttentionInboxView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 12) { ForEach(visible) { item in row(item) } }
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach([true, false], id: \.self) { decision in
+                            let entries = visible.filter { ($0.kind == .approval || $0.kind == .input) == decision }
+                            if !entries.isEmpty {
+                                Text(decision ? "Needs a decision" : "Follow up").font(.headline).padding(.top, 6)
+                                ForEach(entries) { item in row(item) }
+                            }
+                        }
+                    }
                         .frame(maxWidth: 880).frame(maxWidth: .infinity).padding(24)
                 }
             }
@@ -66,38 +74,28 @@ struct AttentionInboxView: View {
             .accessibilityLabel("Search attention updates")
     }
     private func row(_ item: AttentionItem) -> some View {
-        let urgent = item.kind != .review
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: symbol(item.kind)).font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(urgent ? Theme.attention : Theme.action).frame(width: 36, height: 36)
-                    .background((urgent ? Theme.attention : Theme.action).opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(item.kind.rawValue).font(.system(size: 10, weight: .semibold)).foregroundStyle(urgent ? Theme.attention : Theme.action)
-                    Text(item.title).font(.system(size: 14, weight: .semibold)).textSelection(.enabled)
-                    if let project = model.project(id: item.projectID) {
-                        Text([allSpaces ? model.workspace.spaces.first(where: { $0.id == project.spaceID })?.name : nil, project.name].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
-                Text(item.date, style: .relative).font(.system(size: 10)).foregroundStyle(.tertiary).help(item.date.formatted())
+        let decision = item.kind == .approval || item.kind == .input
+        return HStack(spacing: 12) {
+            WorkspaceGlyph(name: symbol(item.kind), size: 32, tint: decision ? Theme.action : .secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.detail.isEmpty ? item.title : item.detail).font(.system(size: 13, weight: .semibold))
+                    .lineLimit(2).help(item.detail).textSelection(.enabled)
+                let project = model.project(id: item.projectID)
+                let space = model.workspace.spaces.first { $0.id == project?.spaceID }
+                Text([allSpaces ? space?.name : nil, project?.name, item.title, item.kind.rawValue].compactMap { $0 }.joined(separator: " · "))
+                    .font(.callout).lineLimit(1).foregroundStyle(.secondary).help(item.date.formatted())
             }
-            Text(item.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
-            HStack(spacing: 8) {
-                Button(actionTitle(item), systemImage: "arrow.up.right") { model.openAttentionItem(item) }
-                    .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true))
-                    .background(SpaceContentMarker(name: "attention-open-" + item.id.uuidString))
-                if item.canDismiss {
-                    Button("Dismiss") { model.dismissAttentionItem(item) }.buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
-                        .help("Hide this update until the state changes. The ticket and agent are kept.")
-                        .background(SpaceContentMarker(name: "attention-dismiss-" + item.id.uuidString))
-                }
-                Spacer()
+            Spacer(minLength: 0)
+            Button(actionTitle(item)) { model.openAttentionItem(item) }
+                .buttonStyle(WorkspaceButtonStyle(kind: decision ? .primary : .secondary, compact: true))
+                .background(SpaceContentMarker(name: "attention-open-" + item.id.uuidString))
+            if item.canDismiss {
+                Button { model.dismissAttentionItem(item) } label: { Image(systemName: "xmark").frame(width: 22, height: 24) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Dismiss")
+                    .help("Dismiss until the state changes. The ticket and agent are kept.")
+                    .background(SpaceContentMarker(name: "attention-dismiss-" + item.id.uuidString))
             }
-        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.hairline) }
+        }.padding(12).background(decision ? Theme.selection : Theme.panel, in: RoundedRectangle(cornerRadius: 11))
             .background(SpaceContentMarker(name: "attention-item-" + item.id.uuidString))
     }
     private func actionTitle(_ item: AttentionItem) -> String {

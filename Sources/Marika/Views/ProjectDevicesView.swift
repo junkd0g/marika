@@ -24,43 +24,59 @@ struct ProjectDevicesView: View {
                     Label(device.platform.rawValue + (device.physical ? " device" : " simulator") + " · " + device.state, systemImage: "iphone")
                     Spacer()
                     Toggle("Live preview", isOn: $livePreview).toggleStyle(.switch)
-                    Button("Inspect") { Task { do { workspace.hierarchy = try await workspace.service.inspect(device); showsHierarchy = true } catch { workspace.error = error.localizedDescription } } }
-                    Button(device.isReady ? "Shut down" : "Boot") { Task { await workspace.perform(device.isReady ? .shutdown : .boot) } }
-                        .disabled(workspace.busy || device.physical)
-                }.padding(.horizontal, 14).padding(.vertical, 8)
-                GeometryReader { geometry in
-                    if let frame = workspace.frame, let image = NSImage(data: frame.png) {
-                        let size = fitted(image.size, in: geometry.size)
-                        Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
-                            .frame(width: size.width, height: size.height)
-                            .contentShape(Rectangle())
-                            .allowsHitTesting(frame.inputAvailable)
-                            .gesture(DragGesture(minimumDistance: 0).onEnded { gesture in
-                                let x = Int(gesture.startLocation.x / size.width * frame.width)
-                                let y = Int(gesture.startLocation.y / size.height * frame.height)
-                                let endX = Int(gesture.location.x / size.width * frame.width)
-                                let endY = Int(gesture.location.y / size.height * frame.height)
-                                Task { await workspace.perform(abs(x - endX) + abs(y - endY) < 12 ? .tap(x, y) : .swipe(x, y, endX, endY)) }
-                            })
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ContentUnavailableView(device.isReady ? "Waiting for device screen" : "Device is not running", systemImage: "iphone",
-                                               description: Text("Boot an iOS simulator or start an Android emulator, then refresh."))
+                    if !device.physical {
+                        if device.isReady {
+                            Menu("Power", systemImage: "power") {
+                                Button("Shut down simulator", role: .destructive) { Task { await workspace.perform(.shutdown) } }
+                            }.menuStyle(.borderlessButton).fixedSize().disabled(workspace.busy)
+                        } else {
+                            Button("Boot") { Task { await workspace.perform(.boot) } }.disabled(workspace.busy)
+                        }
                     }
-                }.padding(10)
-                if workspace.frame?.inputAvailable == false {
-                    Text("iOS pointer input requires idb and a companion reporting screen dimensions.").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+                }.padding(.horizontal, 14).padding(.vertical, 8)
+                GeometryReader { bounds in
+                    let wide = bounds.size.width >= 660 && bounds.size.height >= 350
+                    let layout = wide ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 10))
+                    layout {
+                        GeometryReader { geometry in
+                            if let frame = workspace.frame, let image = NSImage(data: frame.png) {
+                                let size = fitted(image.size, in: geometry.size)
+                                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                                    .frame(width: size.width, height: size.height)
+                                    .contentShape(Rectangle())
+                                    .allowsHitTesting(frame.inputAvailable)
+                                    .gesture(DragGesture(minimumDistance: 0).onEnded { gesture in
+                                        let x = Int(gesture.startLocation.x / size.width * frame.width)
+                                        let y = Int(gesture.startLocation.y / size.height * frame.height)
+                                        let endX = Int(gesture.location.x / size.width * frame.width)
+                                        let endY = Int(gesture.location.y / size.height * frame.height)
+                                        Task { await workspace.perform(abs(x - endX) + abs(y - endY) < 12 ? .tap(x, y) : .swipe(x, y, endX, endY)) }
+                                    })
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                ContentUnavailableView(device.isReady ? "Waiting for device screen" : "Device is not running", systemImage: "iphone",
+                                                       description: Text("Boot an iOS simulator or start an Android emulator, then refresh."))
+                            }
+                        }.padding(10)
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Button("Inspect") { Task { do { workspace.hierarchy = try await workspace.service.inspect(device); showsHierarchy = true } catch { workspace.error = error.localizedDescription } } }
+                                Button("Home") { Task { await workspace.perform(.home) } }
+                            }
+                            TextField("Text, app identifier or URL", text: $value).textFieldStyle(.workspace)
+                            Menu("Send") {
+                                Button("Type text") { Task { await workspace.perform(.text(value)) } }
+                                Button("Launch app") { Task { await workspace.perform(.launch(value)) } }
+                                Button("Open URL") { Task { await workspace.perform(.openURL(value)) } }
+                            }.disabled(value.isEmpty)
+                            Button("Install app…", action: install)
+                            if workspace.frame?.inputAvailable == false {
+                                Text("iOS pointer input requires idb and a companion reporting screen dimensions.").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.buttonStyle(WorkspaceButtonStyle(compact: true)).workspaceCard(padding: 14)
+                            .frame(width: wide ? 244 : nil).disabled(workspace.busy || !device.isReady)
+                    }.padding(14)
                 }
-                HStack {
-                    Button("Home") { Task { await workspace.perform(.home) } }
-                    TextField("Text, app identifier or URL", text: $value).textFieldStyle(.workspace)
-                    Menu("Send") {
-                        Button("Type text") { Task { await workspace.perform(.text(value)) } }
-                        Button("Launch app") { Task { await workspace.perform(.launch(value)) } }
-                        Button("Open URL") { Task { await workspace.perform(.openURL(value)) } }
-                    }.disabled(value.isEmpty)
-                    Button("Install app…", action: install)
-                }.padding(14).disabled(workspace.busy || !device.isReady)
             } else {
                 ContentUnavailableView("Choose a device", systemImage: "iphone.and.arrow.forward",
                     description: Text("iOS requires Xcode simulator tools. Android requires Platform-Tools and a running emulator or an authorized USB device. iOS input and inspection require idb and idb_companion."))

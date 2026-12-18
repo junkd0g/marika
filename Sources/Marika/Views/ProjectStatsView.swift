@@ -73,6 +73,11 @@ struct ProjectStatsView: View {
                         Text("Find what needs attention").font(.title3.weight(.semibold))
                         Text("Review source and tests for concrete bugs, reliability risks and maintenance work. Each finding links to the code and suggests a next step.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Label(project.name, systemImage: "folder").lineLimit(1).foregroundStyle(.secondary)
+                            Spacer()
+                            reviewButton
+                        }.padding(.top, 8)
                     }.padding(24).frame(maxWidth: .infinity, alignment: .leading).surface(cornerRadius: 16)
                 }
             }.frame(maxWidth: 1080, alignment: .leading).padding(24).frame(maxWidth: .infinity)
@@ -81,23 +86,27 @@ struct ProjectStatsView: View {
         .task(id: project.statsAgentID) { if let id = project.statsAgentID { await model.open(id) } }
     }
 
+    private var reviewButton: some View {
+        Button { Task { await startAnalysis() } } label: {
+            Label("Run review", systemImage: "sparkle").font(.system(size: 12, weight: .semibold)).padding(.vertical, 3)
+        }.buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).disabled(active)
+        #if DEBUG
+            .background(DebugViewMarker(name: "stats-run-review"))
+        #endif
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Code health").font(.system(size: 27, weight: .bold, design: .rounded))
-                    Text(project.name).font(.subheadline).foregroundStyle(.secondary)
+                    if scan != nil || active { Text(project.name).font(.subheadline).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 8)
                 Button { showsSettings.toggle() } label: { Image(systemName: "slider.horizontal.3") }
                     .buttonStyle(.plain).padding(8).background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
                     .help("Review model").popover(isPresented: $showsSettings) { settings.padding(20).frame(width: 300) }
-                Button { Task { await startAnalysis() } } label: {
-                    Label("Run review", systemImage: "sparkle").font(.system(size: 12, weight: .semibold)).padding(.vertical, 3)
-                }.buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).tint(.teal).disabled(active)
-                #if DEBUG
-                    .background(DebugViewMarker(name: "stats-run-review"))
-                #endif
+                if scan != nil || active { reviewButton }
             }
             if let scan {
                 HStack(spacing: 8) {

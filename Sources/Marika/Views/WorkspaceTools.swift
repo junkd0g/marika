@@ -112,13 +112,16 @@ struct CommandPaletteView: View {
     @FocusState private var focused: Bool
     private struct Action: Identifiable {
         let id: String, title: String, symbol: String, shortcut: String
+        var terms = ""
         let run: () -> Void
     }
     private var actions: [Action] {
         var result = [Action(id: "open", title: "Open Project…", symbol: "folder.badge.plus", shortcut: "⌘O", run: model.chooseProject)]
+        result.append(Action(id: "home", title: "Home", symbol: "house", shortcut: "", run: { model.showHome() }))
+        result.append(Action(id: "library", title: "All tools", symbol: "square.grid.2x2", shortcut: "", run: model.showTools))
         result.append(Action(id: "chat-history", title: "Search Chat History…", symbol: "text.magnifyingglass", shortcut: "⇧⌘H", run: { model.showsChatHistorySearch = true }))
         result.append(Action(id: "new-space", title: "New Space…", symbol: "square.stack.3d.up", shortcut: "", run: { model.showSpaceEditor() }))
-        result.append(Action(id: "attention", title: "Needs attention", symbol: "tray", shortcut: "⇧⌘I", run: { model.openSpaceSection(.attention) }))
+        result.append(Action(id: "attention", title: "Inbox · Needs attention", symbol: "tray", shortcut: "⇧⌘I", run: { model.openSpaceSection(.attention) }))
         result.append(Action(id: "usage", title: "Usage Analytics", symbol: "chart.bar.xaxis", shortcut: "", run: { model.openSpaceSection(.usage) }))
         result += model.workspace.spaces.map { space in
             Action(id: "space-" + space.id.uuidString, title: "Switch to space: " + space.name, symbol: space.symbol, shortcut: "", run: { model.selectSpace(space.id) })
@@ -139,7 +142,6 @@ struct CommandPaletteView: View {
                 }),
                 Action(id: "logs", title: "Preview Settings and Logs", symbol: "terminal", shortcut: "", run: { model.openPreviewSettings(for: project) }),
                 Action(id: "agent", title: "Launch Agent…", symbol: "person.badge.plus", shortcut: "⇧⌘N", run: { model.showAgents(launch: true) }),
-                Action(id: "knowledge", title: "Project Knowledge", symbol: "books.vertical", shortcut: "", run: { model.showResearchSection("Knowledge", project: project) }),
                 Action(id: "deliverables", title: "Deliverables and Exports", symbol: "doc.richtext", shortcut: "", run: { model.showExperience("Artifacts", project: project) }),
                 Action(id: "connections", title: "Connections…", symbol: "point.3.connected.trianglepath.dotted", shortcut: "", run: { model.openProjectSettings(project, section: "MCP") }),
                 Action(id: "queue", title: "Task Queue…", symbol: "list.bullet.clipboard", shortcut: "", run: { model.taskQueueProjectID = project.id }),
@@ -150,10 +152,18 @@ struct CommandPaletteView: View {
             if AgentKind.availableProviders.contains(.claude) {
                 result.append(Action(id: "compare", title: "Compare Claude and Codex", symbol: "arrow.triangle.branch", shortcut: "", run: { model.showResearchSection("Compare", project: project) }))
             }
-            result += ProjectPanel.allCases.map { panel in
-                Action(id: panel.rawValue, title: "Show " + panel.rawValue, symbol: "rectangle.on.rectangle", shortcut: panel.shortcutLabel,
-                       run: { model.switchPanel(panel) })
-            }
+            result += [
+                Action(id: "overview", title: "Project Overview", symbol: "square.grid.2x2", shortcut: "", run: { model.showHome(overview: true) }),
+                Action(id: "settings", title: "Project Settings", symbol: "gearshape", shortcut: "", run: { model.openProjectSettings(project) }),
+                Action(id: "new-chat", title: "New chat", symbol: "square.and.pencil", shortcut: "", run: model.newSessionInCurrentProject),
+                Action(id: "recovery", title: "Checkpoints and Recovery", symbol: "clock.arrow.circlepath", shortcut: "", run: { model.showExperience("Recovery", project: project) }),
+                Action(id: "runtime", title: "Runtime Debugging", symbol: "ladybug", shortcut: "", run: { model.showExperience("Debug", project: project) })
+            ]
+        }
+        result += WorkspaceTool.library.filter { !$0.requiresProject || model.selectedProject != nil }.map { tool in
+            Action(id: "tool-" + tool.id, title: "Show " + tool.title, symbol: tool.symbol,
+                   shortcut: tool.panel?.shortcutLabel ?? "", terms: [tool.summary, tool.keywords, tool.id, tool.group.rawValue].joined(separator: " "),
+                   run: { model.openTool(tool) })
         }
         result += model.workspace.projects.map { project in
             Action(id: project.id.uuidString, title: "Switch to " + project.name, symbol: "folder", shortcut: "", run: { model.openProject(project) })
@@ -162,7 +172,7 @@ struct CommandPaletteView: View {
     }
     private var matches: [Action] {
         let words = query.split(separator: " ").map(String.init)
-        return actions.filter { action in words.allSatisfy { action.title.localizedStandardContains($0) } }
+        return actions.filter { action in words.allSatisfy { (action.title + " " + action.terms).localizedStandardContains($0) } }
     }
     var body: some View {
         VStack(spacing: 0) {

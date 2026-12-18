@@ -51,6 +51,7 @@ final class MarikaSharedState {
     var taskVerifications: [UUID: TaskVerificationWorkspace] = [:]
     var isShuttingDown = false
     @ObservationIgnored var runningTaskQueues = false
+    @ObservationIgnored var runningCodeReviews = false
     @ObservationIgnored var previewRecoveryTargets: [UUID: (pageID: UUID, address: URL)] = [:]
     var agentReviews: [UUID: AgentReviewWorkspace] = [:]
     @ObservationIgnored var preparingDesignImports: Set<UUID> = []

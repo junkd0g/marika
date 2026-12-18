@@ -28,7 +28,7 @@ import Observation
             if let detected = try? HostingRepository(remote: remote) { provider = detected.provider }
         } catch { self.error = error.localizedDescription }
     }
-    func refresh() async {
+    func refresh(pullRequest: Int? = nil) async {
         guard !busy else { return }
         busy = true; error = nil
         defer { busy = false }
@@ -36,10 +36,18 @@ import Observation
             let repo = try HostingRepository(remote: remote, provider: provider)
             let requestedRemote = remote
             if !provider.supportsIssues { kind = .pullRequest }
-            let result = try await service.page(repo, kind: kind, number: page)
+            let loaded: [HostingItem], more: Bool
+            if let pullRequest {
+                let item = try await service.pullRequest(repo, number: pullRequest)
+                loaded = [item]
+                more = false
+            } else {
+                let result = try await service.page(repo, kind: kind, number: page)
+                loaded = result.items
+                more = result.hasMore
+            }
             guard remote == requestedRemote, provider == repo.provider else { return }
-            let loaded = result.items
-            hasMore = result.hasMore
+            hasMore = more
             repository = repo
             items = loaded
             if !loaded.contains(where: { $0.id == selectedID }) { selectedID = loaded.first?.id }

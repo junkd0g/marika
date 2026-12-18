@@ -43,14 +43,17 @@ def run(name, steps):
             stdout=out, stderr=subprocess.STDOUT, timeout=180)
     assert result.returncode == 0 and '[driver] FAILED' not in log.read_text(), f'{log}\n{log.read_text()[-5000:]}'
 
-def launch():
-    return [s('clickMarker', name='space-ticket-start-work'), s('assertMarker', name='ticket-launch-form'),
+def launch(first=False):
+    start = [s('clickMarker', name='space-ticket-start-work')]
+    if first:
+        start.append(s('clickMarker', name='ticket-mode-Run autonomously'))
+    return start + [s('assertMarker', name='ticket-launch-form'),
             s('wait', seconds=.4), s('clickMarker', name='agent-launch-isolated'), s('clickMarker', name='ticket-launch-submit'),
             s('assertMarker', name='ticket-launch-form', present=False), s('assertMarker', name='ticket-work-view')]
 
 run('work', [s('wait', seconds=1), s('agentsMock', seconds=600), s('size', width=1240, height=820), s('appearance', dark=True),
     s('clickMarker', name='space-open-tickets'), s('ticketWorkTest', phase='launchGuards'),
-    s('clickMarker', name='space-ticket-' + ticket)] + launch() + [s('ticketWorkTest', phase='started'),
+    s('clickMarker', name='space-ticket-' + ticket)] + launch(first=True) + [s('ticketWorkTest', phase='started'),
     s('shot', path=str(root / 'working.png'), sheet=True), s('ticketWorkTest', phase='approval'), s('wait', seconds=.2),
     s('shot', path=str(root / 'approval.png'), sheet=True), s('ticketWorkTest', phase='blocked'), s('wait', seconds=.2),
     s('shot', path=str(root / 'blocked.png'), sheet=True)] + launch() + [s('ticketWorkTest', phase='complete'),

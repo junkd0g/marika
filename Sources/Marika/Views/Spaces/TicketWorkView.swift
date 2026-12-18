@@ -33,13 +33,14 @@ struct TicketWorkView: View {
         VStack(alignment: .leading, spacing: 12) {
         if let ticket, !ticket.archived, let projectID = ticket.projectID, let project = model.project(id: projectID), project.runtime == nil {
             let runs = project.workflowRuns?.filter { $0.ticketID == ticket.id } ?? []
-            Button(runs.last.map { ($0.delivery == nil ? "Team runs" : "Delivery run") + " · " + $0.status.rawValue.capitalized } ?? "Run with an agent team",
-                   systemImage: "person.3") {
-                navigate {
-                    model.workflowTicketSelection = ticket.id
-                    model.openProject(project, tab: .workflows)
-                }
-            }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            if let run = runs.last, run.delivery == nil {
+                Button("Team run · " + run.status.rawValue.capitalized, systemImage: "person.3") {
+                    navigate {
+                        model.workflowTicketSelection = ticket.id
+                        model.openProject(project, tab: .workflows)
+                    }
+                }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            }
             if let run = runs.last, run.teamReview != nil, work?.workflowRunID != run.id, ticket.status != .done {
                 Button(run.delivery == nil ? "Review team result" : "Review delivery result", systemImage: "checklist") {
                     Task {
@@ -78,13 +79,20 @@ struct TicketWorkView: View {
         }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let deliveryRun, let delivery = deliveryRun.delivery { deliveryOverview(deliveryRun, delivery: delivery) }
+                if let run = deliveryRun, let delivery = run.delivery, let projectID = ticket?.projectID {
+                    let timeline = FactoryTimeline(projectID: projectID, run: run, progress: delivery,
+                        accepted: ticket?.work?.contains { $0.workflowRunID == run.id && $0.acceptedAt != nil } == true,
+                        navigate: navigate)
+                    if let work, work.startedAt > run.createdAt && work.workflowRunID != run.id {
+                        DisclosureGroup("Previous Software Factory run") { timeline }
+                    } else { timeline }
+                }
                 if let incident = ticket?.containerIncident {
                     DisclosureGroup("Incident evidence", isExpanded: $showsIncident) {
                         ContainerIncidentEvidenceView(incident: incident)
                     }
                 }
-                if let ticket, let work {
+                if let ticket, let work, deliveryRun?.active != true {
                     let controller = model.controllers[work.sessionID]
                     let status = model.ticketWorkStatus(work)
                     HStack {
@@ -92,15 +100,23 @@ struct TicketWorkView: View {
                         Spacer()
                         Text(work.startedAt, style: .date).font(.caption).foregroundStyle(.secondary)
                     }
-                    if let detail = status.detail { Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled) }
+                    if let controller, controller.isBusy {
+                        if controller.pendingApproval == nil { Text(controller.progressLabel).foregroundStyle(.secondary) }
+                        WorkTiming(start: controller.turnStartedAt, last: controller.lastProgressAt)
+                    }
+                    if let request = controller?.pendingApproval {
+                        Label(request.title, systemImage: "lock").font(.title3.weight(.medium)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).workspaceCard()
+                    } else if let detail = status.detail { Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled) }
                     HStack(spacing: 8) {
                         if model.workspace.sessions.contains(where: { $0.id == work.sessionID }) {
                             Button(controller?.pendingApproval != nil ? "Review approval" : "Open agent", systemImage: "bubble.left") {
                                 navigate { model.openAgentChat(work.sessionID) }
-                            }.buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true))
+                            }.buttonStyle(WorkspaceButtonStyle(kind: controller?.pendingApproval == nil ? .secondary : .primary))
                                 .background(SpaceContentMarker(name: "ticket-work-open-agent"))
                         }
                         if controller?.isBusy == true {
+                            Spacer()
                             Button("Stop", systemImage: "stop.fill", role: .destructive) { controller?.interrupt() }
                                 .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
                         }
@@ -159,32 +175,11 @@ struct TicketWorkView: View {
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
         }
         if let error { Text(error).font(.caption).foregroundStyle(Theme.attention).textSelection(.enabled) }
-        if let ticket, let work { acceptance(ticket, work: work) }
+        if let ticket, let work, deliveryRun?.active != true { acceptance(ticket, work: work) }
         }
         .task(id: work?.sessionID) { if let work, model.workspace.sessions.contains(where: { $0.id == work.sessionID }) { await model.open(work.sessionID) } }
         .sheet(item: $prDraft) { draft in TicketPullRequestView(draft: draft).environment(model) }
         .background(SpaceContentMarker(name: "ticket-work-view"))
-    }
-
-    private func deliveryOverview(_ run: WorkflowRun, delivery: TicketDeliveryProgress) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LabeledContent("Delivery", value: run.status.rawValue.capitalized)
-                .font(.system(size: 13, weight: .medium))
-            Text("Attempt \(delivery.round) of \(delivery.defaults.maximumRounds)").font(.caption).foregroundStyle(.secondary)
-            if let error = run.error { Text(error).font(.caption).foregroundStyle(Theme.attention).textSelection(.enabled) }
-            if let scope = run.scopedTicket {
-                DisclosureGroup("Problem and scope") { MarkdownView(text: scope).padding(.vertical, 6) }
-            }
-            if let stage = run.steps.last(where: { $0.status == .running }), let sessionID = stage.sessionID,
-               model.controllers[sessionID]?.pendingApproval != nil {
-                Button("Open provider request", systemImage: "hand.raised") {
-                    navigate { model.openAgentChat(sessionID) }
-                }.buttonStyle(.link)
-            } else if let stage = run.steps.last(where: { $0.status == .running }) {
-                Text(stage.step.name + (stage.step.model.map { " · " + $0 } ?? ""))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
     }
 
     @ViewBuilder private func acceptance(_ ticket: SpaceTicket, work: TicketWork) -> some View {
@@ -213,11 +208,17 @@ struct TicketWorkView: View {
             let issue = model.ticketAcceptanceIssue(ticket)
             if let issue { Text(issue.message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             else if model.controllers[work.sessionID]?.meta.agentTask?.workspace?.status == .ready {
-                Text("Review isolated changes before accepting this result.").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("Review isolated changes before accepting this result.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Review changes", systemImage: "arrow.right") {
+                        navigate { Task { await model.openAgentReview(work.sessionID) } }
+                    }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
+                }.padding(12).background(Theme.selection, in: RoundedRectangle(cornerRadius: 12))
             }
             Button(model.acceptingTickets.contains(ticketID) ? "Accepting…" : "Accept result", systemImage: "checkmark") {
                 Task { do { try await model.acceptTicketResult(ticketID); error = nil } catch { self.error = error.localizedDescription } }
-            }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
+            }.buttonStyle(WorkspaceButtonStyle(kind: model.controllers[work.sessionID]?.meta.agentTask?.workspace?.status == .ready ? .secondary : .primary))
                 .disabled(issue != nil || model.acceptingTickets.contains(ticketID))
                 .background(SpaceContentMarker(name: "ticket-work-accept"))
         }
@@ -233,7 +234,12 @@ struct TicketWorkView: View {
             if controller.meta.taskVerification != nil { TaskVerificationFeedback(session: controller).font(.caption) }
             else { Text("Checks have not been run.").font(.caption).foregroundStyle(.secondary) }
             if let record = controller.meta.taskVerification {
-                DisclosureGroup("Test output") { Text(record.output).font(Theme.codeSmall).textSelection(.enabled) }.font(.caption)
+                DisclosureGroup(record.succeeded == false ? "Checks failed · Review output" : "Test output") {
+                    Text(record.output).font(Theme.codeSmall).textSelection(.enabled)
+                }.font(.caption)
+                if record.succeeded == false, !controller.isBusy, model.taskVerifications[work.sessionID]?.running != true {
+                    Button("Discuss fixes with the agent") { navigate { model.openAgentChat(work.sessionID) } }.buttonStyle(.link)
+                }
             }
             if model.taskVerifications[work.sessionID]?.running == true {
                 HStack { ProgressView().controlSize(.mini); Text("Running checks…").font(.caption)

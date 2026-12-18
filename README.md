@@ -71,8 +71,9 @@ shows waiting and verification progress, with **Check Again** and **Retry Sign I
 
 1. Choose **Open Project** or press **⌘O**, then select a folder.
 2. Open **Settings → Agents** to check agent availability and sign-in status.
-3. Choose the provider, model and permission mode in Chat, then send your task.
-4. Use **+** in the tab row to open **Code**, **Browser**, **Stats**, or another view. Keyboard shortcuts and dragging tabs into splits are supported.
+3. In **Home**, select a project and describe the work. Choose **Create ticket** or **Continue in Chat**.
+4. Review the draft in Chat, choose the provider, model and permissions, then send it.
+5. Use **All tools** or **⌘K** to find a view. Drag its tab to a workspace edge to open a split.
 
 When a task finishes, inline result actions open changed files, run checks and launch the preview.
 The Browser preview bar shows server status and opens logs beside the page.
@@ -84,25 +85,27 @@ for the behavior implemented by each runtime.
 
 ### A place for each project
 
-**Spaces** group related projects in the sidebar. Choose a name, color and icon, then switch
-using the named rows in the sidebar's Spaces list. Each space remembers its last project; projects retain their
-conversations, open tabs and editor drafts. Right-click a project to move it to another space.
+**Home** shows work in progress, requests for your attention and recent conversations across a Space.
+Open a project's **Overview** to see its tickets, configure its Software Factory team or resume a draft.
+Click the Space name at the top of the sidebar to switch Spaces. Each Space remembers its last project.
+Right-click a project to move it to another Space.
 
 Each space also has **Notes** with headings, checklists and other editable blocks, and **Tickets**
 with a board, priorities, assignees and project links. Both save automatically and support archive/restore.
-Link notes to a ticket and choose **Start work** to launch an agent with that context. The ticket's
-**Work** tab tracks activity, approvals, blockers, changes and checks. **Accept result** marks it
-Done after review; continuing the agent reopens the ticket.
+Link notes to a ticket, then choose **Start work**. Ask one agent, run autonomously or use the
+**Software Factory** for scoping, implementation, review, QA and retries. The project remembers
+your choice. Use the arrow next to it to switch. Follow progress and review checks in **Work**
+before choosing **Accept result**.
 Select text in a note and choose **Create ticket**, or use a block's menu to create one from a
 checklist item. Review the prefilled text, choose a project and create it. The source note stays
 linked and shows its related tickets with live status.
 
-**Needs attention** brings approvals, blocked agents, failed checks and results awaiting review
+**Inbox** brings approvals, blocked agents, failed checks and results awaiting review
 into one inbox. Filter to this space or all spaces, open the relevant ticket or chat, and dismiss
 handled updates. Resolved issues clear automatically; new failures return. Open it with **⇧⌘I**.
 
-The **+** menu in the tab row opens tools. **Chat** stays visible on the left; tool tabs can be
-closed, reordered and reopened. Closing a tab keeps its unsaved files and running tasks.
+Use **All tools** or **+** to browse Plan, Design, Build, Verify and Operate. Pin frequently used
+tools to the sidebar in this Space. **Chat** stays at the left of the tab row. Closing a tab keeps its unsaved files and running tasks.
 Keyboard shortcuts open views directly. Drag a tab to a workspace edge to arrange a split,
 or use the tab's directional **Split** context-menu actions.
 
@@ -141,9 +144,9 @@ through Marika's MCP bridge. Agent access requires explicit sharing permission f
 | **Changes** | Review diffs, stage hunks, commit, push, and open pull requests. |
 | **Terminal** | Run interactive shells in projects and agent worktrees. |
 | **Pipelines** | Run supported GitHub Actions jobs locally or native Swift checks. |
-| **API** | Work with generated HTTP, GraphQL and gRPC collections and project environments. |
+| **API** | Import request templates from OpenAPI 3 JSON or work with HTTP, GraphQL and gRPC collections. |
 
-Save named workspace layouts from the layout button beside **+**, or select Design, Debug, Services and Review in the command palette.
+Try **Fix a bug**, **Build a website** or **Investigate services** from Home. Choose **Layout** to save your own arrangement or find a pairing for the current view.
 
 Every tool remains available from the **+** menu at any window size.
 

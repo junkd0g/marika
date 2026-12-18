@@ -53,17 +53,69 @@ extension AppModel {
             throw AgentError.launchFailed("Open a chat in this Space first.")
         }
         let spaceID = selectedSpace.id
-        let reference = try await readPinnedFile(pin, in: spaceID, caller: session)
+        let file = try await contextFile(from: pin, in: spaceID, caller: session)
         guard selectedSessionID == session.id, selectedSpace.id == spaceID else {
             throw AgentError.launchFailed("The selected chat changed. Choose the file again to add it to this chat.")
         }
-        let body = reference["content"]?.string ?? ""
-        let quoted = body.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
-        let truncated = reference["truncated"]?.bool == true ? " (first 16 KB)" : ""
-        let attachment = "Pinned file reference — \(reference["project"]?.string ?? "Project") / \(pin.path)\(truncated)\n\n\(quoted)"
-        controller.draft += (controller.draft.isEmpty ? "" : "\n\n") + attachment
+        try addContextFile(file, to: controller)
         selectProjectTab(.conversation)
         composerFocusRequest = UUID()
+    }
+
+    func contextPins(for session: SessionMeta) -> [SpaceFilePin] {
+        guard let spaceID = project(for: session)?.spaceID,
+              let space = workspace.spaces.first(where: { $0.id == spaceID }) else { return [] }
+        return space.pinnedFiles.filter { project(id: $0.projectID)?.spaceID == spaceID }
+    }
+
+    func addContextPin(_ pin: SpaceFilePin, to session: SessionController) async throws {
+        guard let spaceID = project(for: session.meta)?.spaceID else {
+            throw AgentError.launchFailed("Open a chat in this Space first.")
+        }
+        let file = try await contextFile(from: pin, in: spaceID, caller: session.meta)
+        try addContextFile(file, to: session)
+    }
+
+    func addSavedFileContext(_ url: URL, to session: SessionController) async throws {
+        guard let project = project(for: session.meta), project.runtime == nil else {
+            throw AgentError.launchFailed("Open a local project to attach a file.")
+        }
+        let worktree = session.meta.agentTask?.workspace
+        let candidates = worktree.map { [URL(fileURLWithPath: $0.workingPath)] } ?? project.repositoryURLs
+        let resolved = FilePath.resolved(url.path)
+        let roots = candidates.map { FilePath.resolved($0.path) }
+        guard worktree?.status != .discarded,
+              let root = roots.filter({ resolved.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) else {
+            throw AgentError.launchFailed("Choose a file inside this chat’s project or worktree.")
+        }
+        let path = String(resolved.dropFirst(root.count + 1))
+        let source = SpaceFilePin(projectID: project.id, path: path)
+        let excerpt = try await Task.detached { try source.excerpt(in: URL(fileURLWithPath: root)) }.value
+        guard let latest = self.project(for: session.meta),
+              worktree == session.meta.agentTask?.workspace,
+              worktree != nil || latest.repositoryURLs.contains(where: { FilePath.resolved($0.path) == root }) else {
+            throw AgentError.launchFailed("The chat’s checkout changed. Choose the file again.")
+        }
+        let registered = candidates.first { FilePath.resolved($0.path) == root }?.path ?? root
+        try addContextFile(MessageContextFile(projectID: project.id, project: project.name, rootPath: registered,
+                                              path: path, text: excerpt.text, truncated: excerpt.truncated), to: session)
+    }
+
+    private func addContextFile(_ file: MessageContextFile, to session: SessionController) throws {
+        guard controllers[session.id] === session else { throw AgentError.launchFailed("This chat closed.") }
+        let otherFiles = session.draftFiles.filter { ($0.projectID, $0.rootPath, $0.path) != (file.projectID, file.rootPath, file.path) }
+        let bytes = (otherFiles + [file]).reduce(0) { $0 + $1.text.utf8.count + $1.note.utf8.count + $1.path.utf8.count }
+        guard bytes <= 65_536 else { throw AgentError.launchFailed("File excerpts exceed 64 KB. Remove a file to add another.") }
+        session.draftFiles = otherFiles + [file]
+    }
+
+    private func contextFile(from pin: SpaceFilePin, in spaceID: UUID, caller: SessionMeta) async throws -> MessageContextFile {
+        guard let project = project(id: pin.projectID) else { throw AgentError.launchFailed("This pin’s project is unavailable.") }
+        let root = try pinnedFileRoot(pin, project: project, caller: caller)
+        let reference = try await readPinnedFile(pin, in: spaceID, caller: caller)
+        return MessageContextFile(projectID: pin.projectID, project: project.name, rootPath: root.path, path: pin.path,
+                                  pinID: pin.id, note: pin.note, text: reference["content"]?.string ?? "",
+                                  truncated: reference["truncated"]?.bool == true)
     }
 
     func pinnedContext(_ arguments: JSONValue, project: Project, caller: SessionMeta) async throws -> JSONValue {

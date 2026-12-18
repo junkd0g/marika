@@ -24,14 +24,16 @@ struct ProjectResearchView: View {
                         Text("Investigate, check sources, then choose what to build.").foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Connections") { model.openProjectSettings(project, section: "MCP") }
+                    Button("Connections", systemImage: "slider.horizontal.3") { model.openProjectSettings(project, section: "MCP") }.buttonStyle(WorkspaceButtonStyle(compact: true))
                 }
+                VStack(alignment: .leading, spacing: 16) {
                 TextField("What should we investigate?", text: $question, axis: .vertical)
-                    .lineLimit(1...4).textFieldStyle(.workspace).accessibilityLabel("Research question")
+                    .lineLimit(2...5).textFieldStyle(.plain).font(.system(size: 15)).accessibilityLabel("Research question")
                 ViewThatFits(in: .horizontal) {
                     HStack { controls; Spacer(); startButton }
                     VStack(alignment: .leading) { controls; startButton }
                 }
+                }.workspaceCard()
                 if let error { Text(error).foregroundStyle(Theme.attention).textSelection(.enabled) }
             }.padding(20)
             Divider()
@@ -70,13 +72,21 @@ struct ProjectResearchView: View {
                     pending(run)
                 }
             } else {
-                GeometryReader { geometry in
-                    ScrollView {
-                        ContentUnavailableView("Research before you build", systemImage: "books.vertical", description:
-                            Text("Compare libraries, investigate documentation, or study competitors. Your agent gathers sources and saves actionable findings here."))
-                            .frame(maxWidth: .infinity, minHeight: geometry.size.height)
-                    }
-                }
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Start with an example").font(.headline)
+                    Button {
+                        question = "Which part of this project would benefit most from caching? Compare two approaches, cite evidence and explain the trade-offs."
+                    } label: {
+                        HStack {
+                            WorkspaceGlyph(name: "books.vertical")
+                            Text("Where could caching help this project?")
+                            Spacer()
+                            Image(systemName: "arrow.up.left")
+                        }.workspaceCard(padding: 13)
+                    }.buttonStyle(.plain).disabled(!question.isEmpty)
+                    Text("Review the prompt before starting. Findings and sources will appear here.").foregroundStyle(.secondary)
+                }.padding(22)
+                Spacer()
             }
         }
         .background(Theme.canvas)

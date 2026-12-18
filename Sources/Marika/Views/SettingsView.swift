@@ -50,72 +50,61 @@ private struct AgentsSettings: View {
 
     var body: some View {
         Form {
-            #if !MARIKA_APP_STORE
             Section {
-                AgentRow(
-                    agent: .claude,
-                    installHint: "curl -fsSL https://claude.ai/install.sh | bash",
-                    detail: "Runs the Claude Code CLI on your Mac. Sign-in happens in the CLI, so your Claude plan works without Marika ever seeing your credentials.")
-                Picker("Billing", selection: billing) {
-                    ForEach(ClaudeBilling.allCases) { Text($0.title).tag($0) }
-                }
-                if model.workspace.preferences.claudeBilling == .apiKey {
-                    HStack {
-                        SecureField(hasStoredKey ? "Key saved in your Keychain" : "Anthropic API key", text: $apiKey)
-                        Button(showsKeySaved ? "Saved" : "Save") {
-                            do {
-                                try model.setAnthropicAPIKey(apiKey)
-                                hasStoredKey = true
-                                apiKey = ""
-                                apiKeyError = nil
-                                showsKeySaved = true
-                            } catch {
-                                showsKeySaved = false
-                                apiKeyError = error.localizedDescription
+                #if !MARIKA_APP_STORE
+                AgentRow(agent: .claude, installHint: "curl -fsSL https://claude.ai/install.sh | bash", billing: billing.wrappedValue.title) {
+                    Picker("Billing", selection: billing) {
+                        ForEach(ClaudeBilling.allCases) { Text($0.title).tag($0) }
+                    }
+                    if model.workspace.preferences.claudeBilling == .apiKey {
+                        HStack {
+                            SecureField(hasStoredKey ? "Key saved in your Keychain" : "Anthropic API key", text: $apiKey)
+                            Button(showsKeySaved ? "Saved" : "Save") {
+                                do {
+                                    try model.setAnthropicAPIKey(apiKey)
+                                    hasStoredKey = true
+                                    apiKey = ""
+                                    apiKeyError = nil
+                                    showsKeySaved = true
+                                } catch {
+                                    showsKeySaved = false
+                                    apiKeyError = error.localizedDescription
+                                }
                             }
+                            .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
-                        .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .onChange(of: apiKey) { _, value in
+                            if !value.isEmpty { showsKeySaved = false }
+                            apiKeyError = nil
+                        }
+                        if let apiKeyError {
+                            Text(apiKeyError).font(.caption).foregroundStyle(.red)
+                        }
+                        Text("Charged per token by Anthropic at API rates. Stored only in your Keychain.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .onChange(of: apiKey) { _, value in
-                        if !value.isEmpty { showsKeySaved = false }
-                        apiKeyError = nil
-                    }
-                    if let apiKeyError {
-                        Text(apiKeyError).font(.caption).foregroundStyle(.red)
-                    }
-                    Text("Charged per token by Anthropic at API rates. Stored only in your Keychain.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
-            } header: {
-                Text(AgentKind.claude.displayName)
-            }
-            #endif
-
-            Section {
+                #endif
                 #if MARIKA_APP_STORE
-                AgentRow(agent: .codex, installHint: nil, detail: "Codex is included. Sign in with OpenAI in your browser to use AI features.")
+                AgentRow(agent: .codex, installHint: nil, billing: "OpenAI account") { Text("Codex is included.") }
                 StoreSharingControl()
                 #else
-                AgentRow(
-                    agent: .codex,
-                    installHint: "brew install --cask codex",
-                    detail: "Runs Codex on your Mac, from the ChatGPT desktop app or a separate install. Sign-in happens in Codex, so your ChatGPT plan works without Marika ever seeing your credentials.")
+                AgentRow(agent: .codex, installHint: "brew install --cask codex", billing: "OpenAI account") {
+                    Text("Uses the ChatGPT desktop app or a separate Codex installation.")
+                }
+                AgentRow(agent: .gemini, installHint: nil, billing: "Google account") {
+                    if model.statuses[.gemini]?.readiness != .ready {
+                        Link("Install Antigravity CLI ↗", destination: GeminiCLI.installURL)
+                    } else { Text("Uses the Antigravity CLI for Gemini models.") }
+                }
                 #endif
             } header: {
-                Text(AgentKind.codex.displayName)
+                Text("Agent accounts")
+            } footer: {
+                Text("Each provider handles sign-in. Manage an account to see its installation and billing details.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            #if !MARIKA_APP_STORE
-            Section {
-                AgentRow(agent: .gemini, installHint: nil,
-                         detail: "Uses Google’s Antigravity CLI for Gemini models. Sign in through the CLI to use the models on your Google account.")
-                if model.statuses[.gemini]?.readiness != .ready {
-                    Link("Install Antigravity CLI ↗", destination: GeminiCLI.installURL)
-                }
-            } header: {
-                Text(AgentKind.gemini.displayName)
-            }
-            #endif
         }
         .formStyle(.grouped)
         .frame(height: 430)
@@ -127,44 +116,52 @@ private struct AgentsSettings: View {
     }
 }
 
-private struct AgentRow: View {
+private struct AgentRow<Details: View>: View {
     @Environment(AppModel.self) private var model
     let agent: AgentKind
     let installHint: String?
-    let detail: LocalizedStringKey
+    let billing: String
+    @ViewBuilder let details: () -> Details
+    @State private var expanded = false
 
     private var status: AgentStatus { model.statuses[agent] ?? AgentStatus() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                AgentStatusLine(agent: agent, linksToSettings: false)
+                Text(agent.displayName).font(.headline)
+                Text(billing).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if status.readiness == .ready {
-                    AgentSignInButton(agent: agent, title: "Switch Account…")
+                    AgentSignInButton(agent: agent, title: "Switch account…")
                 }
+                Button(expanded ? "Done" : "Manage") { expanded.toggle() }.buttonStyle(WorkspaceButtonStyle(compact: true))
             }
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if status.readiness == .notInstalled, let installHint {
-                HStack {
-                    Text(installHint)
-                        .font(Theme.codeSmall)
-                        .textSelection(.enabled)
-                    Spacer()
-                    CopyButton(text: installHint)
-                }
-                .padding(7)
-                .surface(cornerRadius: 6)
-            } else if let path = status.executable?.path {
-                Text([path, status.version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · "))
+            AgentStatusLine(agent: agent, linksToSettings: false)
+            if expanded {
+                details().font(.callout)
+                installation
+            }
+        }
+    }
+
+    @ViewBuilder private var installation: some View {
+        if status.readiness == .notInstalled, let installHint {
+            HStack {
+                Text(installHint)
                     .font(Theme.codeSmall)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Spacer()
+                CopyButton(text: installHint)
             }
+            .padding(7)
+            .surface(cornerRadius: 6)
+        } else if let path = status.executable?.path {
+            Text([path, status.version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · "))
+                .font(Theme.codeSmall)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle).textSelection(.enabled)
         }
     }
 }

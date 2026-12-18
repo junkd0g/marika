@@ -4,6 +4,8 @@ import SwiftUI
 struct ProjectAgentsView: View {
     @Environment(AppModel.self) private var model
     let project: Project
+    @State private var brief = ""
+    @State private var configureTask = false
     @State private var filter: AgentTaskFilter = .all
     @State private var renameTarget: UUID?
     @State private var renameText = ""
@@ -31,21 +33,29 @@ struct ProjectAgentsView: View {
 
     private var taskList: some View {
         VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 20) { heading.fixedSize(); Spacer(minLength: 0); filters }
-                VStack(alignment: .leading, spacing: 12) { heading; filters }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(24)
+            VStack(alignment: .leading, spacing: 12) {
+                heading
+                if !tasks.isEmpty { filters }
+            }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
             if tasks.isEmpty {
-                ContentUnavailableView {
-                    Label("Delegate a task", systemImage: "person.2")
-                } description: {
-                    Text("Give an agent a task and follow its progress here.")
-                } actions: {
-                    Button("New Agent") { model.agentLaunchProjectID = project.id }
-                        .buttonStyle(WorkspaceButtonStyle(kind: .primary))
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 16) {
+                    WorkspaceGlyph(name: "person.2", size: 52)
+                    Text("What should the agent do?").font(.title2.bold())
+                    Text("Review permissions and isolation before launching.").foregroundStyle(.secondary)
+                    VStack(spacing: 14) {
+                        TextField("Describe a task…", text: $brief, axis: .vertical).textFieldStyle(.plain).lineLimit(2...6)
+                        HStack {
+                            Label(project.name, systemImage: "folder").foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Set up task", systemImage: "arrow.right") { configureTask = true }
+                                .buttonStyle(WorkspaceButtonStyle(kind: .primary))
+                        }
+                    }.workspaceCard().frame(maxWidth: 550)
+                }.padding(22).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .sheet(isPresented: $configureTask) {
+                        LaunchAgentView(project: project, initialPrompt: brief, onLaunched: { _ in brief = "" })
+                    }
             } else if visibleTasks.isEmpty {
                 ContentUnavailableView(filter == .needsAttention ? "No agents need attention" : "No \(filter.rawValue.lowercased()) agents", systemImage: "person.2",
                     description: Text("Choose All to see every agent in this project.")).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -93,8 +103,10 @@ struct ProjectAgentsView: View {
                 Button("Activity (\((model.project(id: project.id)?.taskActivity ?? []).count { !$0.isRead }))", systemImage: "bell") { model.taskActivityProjectID = project.id }
             }.buttonStyle(WorkspaceButtonStyle(compact: true))
             Button("Review plans and results") { model.showExperience("Artifacts", project: project) }.buttonStyle(.link).font(.caption)
-            Text("\(activeCount) active · \(attentionCount) need attention · \(tasks.count) in this project")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+            if !tasks.isEmpty {
+                Text("\(activeCount) active · \(attentionCount) need attention · \(tasks.count) in this project")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
     private var filters: some View {
@@ -138,7 +150,10 @@ private struct AgentTaskCard: View {
                     }
                     .foregroundStyle(stateColor)
                 }
-                if let text = presentation.preview {
+                if let controller, controller.isBusy {
+                    Text(controller.progressLabel).lineLimit(1).foregroundStyle(.secondary)
+                    WorkTiming(start: controller.turnStartedAt, last: controller.lastProgressAt)
+                } else if let text = presentation.preview {
                     Text(text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -186,6 +201,7 @@ struct LaunchAgentView: View {
     var parentSessionID: UUID?
     var researchReference: ResearchTaskReference?
     var ticketLaunch: TicketAgentLaunch?
+    var ticketMode: TicketStartMode?
     var onLaunched: ((SessionController) -> Void)?
     @State private var agent: AgentKind = AgentKind.availableProviders[0]
     @State private var selectedModel = ""
@@ -205,8 +221,8 @@ struct LaunchAgentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(ticketLaunch == nil ? "New agent" : "Start ticket work").font(.system(size: 20, weight: .semibold))
-                Text("A new agent will work in \(project.name) with its own chat.")
+                Text(ticketMode?.rawValue ?? (ticketLaunch == nil ? "New agent" : "Start ticket work")).font(.system(size: 20, weight: .semibold))
+                Text(ticketMode?.detail ?? "A new agent will work in \(project.name) with its own chat.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Picker("Agent", selection: $agent) {
@@ -271,7 +287,17 @@ struct LaunchAgentView: View {
             }
         }
         .padding(24).frame(width: 590)
-        .onAppear { agent = model.workspace.preferences.defaultAgent; prompt = ticketLaunch == nil ? initialPrompt : ""; name = initialName; taskFocused = true }
+        .onAppear {
+            agent = model.workspace.preferences.defaultAgent
+            prompt = ticketLaunch == nil ? initialPrompt : ""
+            if ticketMode == .interactive { prompt = "Discuss the approach with me and wait for my go-ahead before changing files." }
+            if ticketMode == .autonomous {
+                prompt = "Implement the ticket, verify the result and report any blockers."
+                mode = agent == .gemini ? .acceptEdits : .auto
+            }
+            name = initialName
+            taskFocused = true
+        }
         .task { isGitProject = await Git(environment: model.gitEnvironment).snapshot(at: project.url).isRepository; if isGitProject == false { isolated = false } }
         .onChange(of: agent) { _, _ in selectedModel = "" }
         .onDisappear { launchTask?.cancel() }

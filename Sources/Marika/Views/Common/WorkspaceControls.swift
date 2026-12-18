@@ -31,25 +31,25 @@ struct WorkspaceButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
+                .font(.system(size: compact ? 12 : 13, weight: .medium))
                 .foregroundStyle(kind == .primary ? Theme.canvas : kind == .destructive ? Color.red : Theme.ink)
                 .padding(.horizontal, compact ? 10 : 14)
-                .frame(height: compact ? 30 : 36)
-                .background(fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .frame(height: compact ? 30 : 35)
+                .background(fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .strokeBorder(kind == .secondary ? Theme.hairline : .clear)
                 }
                 .opacity(isEnabled ? 1 : 0.4)
-                .contentShape(RoundedRectangle(cornerRadius: 11))
+                .contentShape(RoundedRectangle(cornerRadius: 9))
                 .onHover { hovered = $0 }
         }
 
         private var fill: Color {
-            if kind == .primary { return Theme.ink.opacity(configuration.isPressed ? 0.76 : hovered ? 0.88 : 1) }
+            if kind == .primary { return Theme.action.opacity(configuration.isPressed ? 0.76 : hovered ? 0.88 : 1) }
             if configuration.isPressed { return Color.primary.opacity(0.12) }
             if hovered && isEnabled { return Color.primary.opacity(0.08) }
-            return kind == .secondary ? Theme.surface : .clear
+            return kind == .secondary ? Theme.composer : .clear
         }
     }
 }
@@ -66,9 +66,9 @@ struct WorkspaceControlSurface: ViewModifier {
             .font(font)
             .padding(.horizontal, 12)
             .frame(minHeight: height)
-            .background(Theme.field, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .background(Theme.field, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(focused ? Theme.action : Theme.hairline.opacity(hovered ? 1 : 0.75), lineWidth: focused ? 1.5 : 1)
             }
             .opacity(isEnabled ? 1 : 0.45)
@@ -192,7 +192,7 @@ struct WorkspaceTextFieldStyle: TextFieldStyle {
         nonisolated init(configuration: TextField<_Label>) { self.configuration = configuration }
         var body: some View {
             configuration.textFieldStyle(.plain).focused($focused)
-                .modifier(WorkspaceControlSurface(focused: focused, height: 32, font: nil))
+                .modifier(WorkspaceControlSurface(focused: focused, height: 36, font: nil))
         }
     }
 }
@@ -236,5 +236,17 @@ struct WorkspaceTabPicker<Value: Hashable>: View {
 extension WorkspaceTabPicker where Value == String {
     init(_ title: String, selection: Binding<String>, options: [String], fillsWidth: Bool = true) {
         self.init(title: title, selection: selection, options: options, label: { $0 }, fillsWidth: fillsWidth)
+    }
+}
+
+struct WorkspaceGlyph: View {
+    let name: String
+    var size: CGFloat = 36
+    var tint: Color = Theme.action
+    var body: some View {
+        Image(systemName: name).font(.system(size: size * 0.45, weight: .medium))
+            .foregroundStyle(tint).frame(width: size, height: size)
+            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: size * 0.28))
+            .accessibilityHidden(true)
     }
 }

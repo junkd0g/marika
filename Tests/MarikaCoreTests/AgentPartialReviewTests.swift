@@ -29,6 +29,18 @@ import Testing
     }
     private func cleanup(_ root: URL, _ managed: URL) { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: managed) }
 
+    @Test func codeReviewReadsAnAgentWorktreeWithoutStagingItsChanges() async throws {
+        let (root, managed, service, workspace, _) = try await setup()
+        defer { cleanup(root, managed) }
+        try change("New worktree file\n", workspace: workspace, path: "draft.txt")
+        let workingDirectory = URL(fileURLWithPath: workspace.rootPath)
+        let before = try await git(["status", "--porcelain=v1"], root: workingDirectory)
+        let patch = try await service.codeReviewPatch(workspace)
+        #expect(patch.contains("+New worktree file"))
+        #expect(try await git(["status", "--porcelain=v1"], root: workingDirectory) == before)
+        #expect(try await git(["status", "--porcelain=v1"], root: root).isEmpty)
+    }
+
     @Test func acceptAndRejectAreIndependentAndSurviveReload() async throws {
         let (root, managed, service, workspace, original) = try await setup()
         defer { cleanup(root, managed) }

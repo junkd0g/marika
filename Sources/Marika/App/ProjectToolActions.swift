@@ -72,6 +72,7 @@ extension AppModel {
         scheduler?.cancel()
         scheduler = Task { [weak self] in
             while !Task.isCancelled {
+                await self?.runCodeReviews()
                 await self?.runTaskQueues()
                 await self?.runSchedules()
                 await self?.runWorkflowSchedules()

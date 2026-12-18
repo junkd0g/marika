@@ -10,6 +10,7 @@ struct WorkspaceHeader: View {
     var activeAgents: Int
     var select: (AppModel.ProjectTab) -> Void
     var launchAgent: () -> Void
+    @State private var changeCount: Int?
     @State private var hovered: AppModel.ProjectTab?
 
     var body: some View {
@@ -23,13 +24,11 @@ struct WorkspaceHeader: View {
                     navigation
                     newViewMenu(showsTitle: geometry.size.width >= 630)
                     WorkspacePresetMenu(project: project)
-                    if geometry.size.width >= 620 {
-                        Button { model.showsCommandPalette = true } label: { Image(systemName: "command") }
-                            .buttonStyle(.plain).help("Command palette (⌘K)")
-                    }
                     Menu {
-                        ForEach(ProjectPanel.allCases.filter { $0 != selection }, id: \.self) { panel in
-                            Button("Split with " + panel.title) { model.setSplit(panel) }
+                        Menu("Split with") {
+                            ForEach(ProjectPanel.allCases.filter { $0 != selection }, id: \.self) { panel in
+                                Button(panel.title) { model.setSplit(panel) }
+                            }
                         }
                         if model.layout(for: project.id).secondary != nil {
                             Divider()
@@ -59,27 +58,25 @@ struct WorkspaceHeader: View {
                             if preview.isActive { preview.stop() } else { model.runPreview(for: project) }
                         }
                         Button("Command Palette…") { model.showsCommandPalette = true }
-                    } label: { Image(systemName: "rectangle.split.2x1") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Split workspace and tools")
-                    if geometry.size.width >= 540 { Menu { repositoryActions } label: { Image(systemName: "folder.badge.plus") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Repositories · " + project.editorURL.lastPathComponent)
-                    }
+                        Button("Launch Agent…", action: launchAgent)
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Project actions").help("Project actions, repositories and settings")
                     if geometry.size.width >= 460 {
                         PreviewStatusButton(project: project)
                     }
                     if selection == .conversation, geometry.size.width >= 540 {
-                        Button { model.showsInspector.toggle() } label: { Image(systemName: "sidebar.right") }
+                        Button { model.showsInspector.toggle() } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sidebar.right")
+                                if geometry.size.width > 640 { Text("Changes") }
+                                if let changeCount { Text(changeCount.formatted()).monospacedDigit() }
+                            }.font(.callout).foregroundStyle(model.showsInspector ? Theme.action : .primary)
+                        }
+                        .task(id: changeRevision) { await countChanges() }
                             .buttonStyle(.plain).foregroundStyle(.secondary)
                             .accessibilityLabel("Toggle changes").help("Show or hide changes (⌥⌘I)")
                     }
-                    Button(action: launchAgent) {
-                        if geometry.size.width >= 530 { Label("New Agent", systemImage: "person.badge.plus") }
-                        else { Image(systemName: "person.badge.plus") }
-                    }
-                    .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
-                    .fixedSize()
-                    .accessibilityLabel("New Agent")
-                    .help("Launch an agent in \(project.name) (⇧⌘N)")
                 }
                 .padding(.horizontal, 16)
                 .frame(width: geometry.size.width, height: Self.height)
@@ -93,29 +90,13 @@ struct WorkspaceHeader: View {
     }
 
     private func newViewMenu(showsTitle: Bool) -> some View {
-        Menu {
-            viewGroup("Build", [.code, .terminal, .design, .agents, .workflows, .iphone])
-            viewGroup("Preview", [.browser, .devices, .containers, .api])
-            viewGroup("Review", [.changes, .qa, .pipelines, .stats, .research, .hosting])
-        } label: {
-            if showsTitle { Label("Add view", systemImage: "plus") }
+        Button(action: model.showTools) {
+            if showsTitle { Label("Tools", systemImage: "plus") }
             else { Image(systemName: "plus").frame(width: 24, height: 30) }
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Open a view").help("Open a project view. Drag an open tab to split the workspace.")
-        #if DEBUG
-            .background(DebugViewMarker(name: "workspace-new-view"))
-        #endif
-    }
-
-    private func viewGroup(_ title: String, _ views: [ProjectPanel]) -> some View {
-        Section(title) {
-            ForEach(views, id: \.self) { tab in
-                Button { select(tab) } label: {
-                    Label(tab.title + (tab.hasShortcut ? "  " + tab.shortcutLabel : ""), systemImage: tab.symbol)
-                }
-            }
-        }
+        .buttonStyle(.plain).fixedSize()
+        .accessibilityLabel("Open a view").help("Find a tool or drag an open tab to a workspace edge to split.")
+        .background(SpaceContentMarker(name: "workspace-new-view"))
     }
 
     @ViewBuilder private var repositoryActions: some View {
@@ -130,33 +111,46 @@ struct WorkspaceHeader: View {
 
     private var openTabs: [ProjectPanel] { model.layout(for: project.id).openTabs }
 
+    private var changeRevision: String {
+        let session = model.selectedSessionID.flatMap { model.controllers[$0] }
+        return project.id.uuidString + (session?.meta.id.uuidString ?? "") + "-\(session?.changeCount ?? 0)"
+    }
+
+    private func countChanges() async {
+        changeCount = nil
+        guard project.runtime == nil, let id = model.selectedSessionID else { return }
+        try? await Task.sleep(for: .milliseconds(220))
+        guard !Task.isCancelled else { return }
+        let snapshot = await Git(environment: model.gitEnvironment).snapshot(at: project.url)
+        guard !Task.isCancelled, snapshot.error == nil else { return }
+        let calls = model.controllers[id]?.items.compactMap(\.tool) ?? []
+        changeCount = snapshot.isRepository ? snapshot.changes.count :
+            Set(calls.filter { $0.status == .succeeded }.flatMap(\.diff).map(\.path)).count
+    }
+
     private var navigation: some View {
-        let strip = HStack(spacing: 4) {
-            tabButton(.conversation).fixedSize(horizontal: true, vertical: false)
-            GeometryReader { geometry in
-                ScrollViewReader { scroll in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 4) {
-                            ForEach(openTabs.filter { $0 != .conversation }, id: \.self) { tab in
-                                tabButton(tab).fixedSize(horizontal: true, vertical: false).id(tab)
-                            }
-                            Spacer(minLength: 40).frame(height: 30)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                ForEach(openTabs, id: \.self) { tab in tabButton(tab) }
+            }.fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 4) {
+                tabButton(.conversation)
+                if selection != .conversation { tabButton(selection) }
+                let remaining = openTabs.filter { $0 != .conversation && $0 != selection }
+                if !remaining.isEmpty {
+                    Menu {
+                        ForEach(remaining, id: \.self) { tab in
+                            Button { select(tab) } label: { Label(tab.title, systemImage: tab.symbol) }
                         }
-                        .frame(minWidth: geometry.size.width, alignment: .leading).padding(.vertical, 3)
-                    }
-                    .scrollIndicators(.hidden)
-                    .onChange(of: selection, initial: true) { _, tab in
-                        if tab != .conversation { scroll.scrollTo(tab, anchor: .center) }
-                    }
+                    } label: {
+                        Image(systemName: "square.stack").overlay(alignment: .topTrailing) {
+                            Text(remaining.count.formatted()).font(.caption2).offset(x: 9, y: -6)
+                        }.padding(.horizontal, 6)
+                    }.menuStyle(.borderlessButton).fixedSize().help("More tabs")
                 }
             }
-        }
-        .frame(minWidth: 0, maxWidth: .infinity)
-        #if DEBUG
-            return strip.background(DebugViewMarker(name: "workspace-tabs"))
-        #else
-            return strip
-        #endif
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        .background(SpaceContentMarker(name: "workspace-tabs"))
     }
 
     private func tabButton(_ tab: AppModel.ProjectTab) -> some View {
@@ -202,8 +196,8 @@ struct WorkspaceHeader: View {
             }
         }
         .padding(.leading, 10).padding(.trailing, tab == .conversation ? 10 : 4)
-        .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Theme.selection : hovered == tab ? Theme.surface : .clear))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Theme.hairline : .clear) }
+        .background(RoundedRectangle(cornerRadius: 8).fill(hovered == tab ? Theme.surface : .clear))
+        .overlay(alignment: .bottom) { if selected { Capsule().fill(Theme.action).frame(height: 2) } }
         .onHover { hovered = $0 ? tab : nil }
         .contextMenu {
             ForEach(ProjectSplitEdge.allCases, id: \.self) { edge in
@@ -229,7 +223,7 @@ struct WorkspaceHeader: View {
     }
 }
 
-private extension AppModel.ProjectTab {
+extension AppModel.ProjectTab {
     var symbol: String {
         switch self {
         case .conversation: "bubble.left.and.bubble.right"
@@ -238,6 +232,7 @@ private extension AppModel.ProjectTab {
         case .agents: "person.2"
         case .stats: "chart.bar.xaxis"
         case .changes: "arrow.triangle.branch"
+        case .review: "checklist"
         case .terminal: "terminal"
         case .api: "network"
         case .research: "books.vertical"

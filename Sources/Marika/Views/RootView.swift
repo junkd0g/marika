@@ -79,8 +79,12 @@ struct RootView: View {
         .sheet(isPresented: $model.showsCommandPalette, onDismiss: {
             let action = model.pendingPaletteAction
             model.pendingPaletteAction = nil
+            model.paletteShowsTools = false
             action?()
-        }) { CommandPaletteView().environment(model) }
+        }) {
+            if model.paletteShowsTools { ToolLibraryView().environment(model) }
+            else { CommandPaletteView().environment(model) }
+        }
         .sheet(item: Binding(get: { model.experienceProjectID.flatMap(model.project(id:)) }, set: { if $0 == nil { model.experienceProjectID = nil } })) { project in
             ProjectExperienceView(project: project).environment(model)
         }
@@ -135,6 +139,8 @@ struct RootView: View {
             UsageDashboardView().id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
         } else if model.showsWelcome {
             WelcomeView()
+        } else if let landing = model.landingPage {
+            WorkspaceHomeView(overview: landing == .overview).id(model.selectedSpace.id).workspaceInset().padding(.top, 10)
         } else if let meta = model.selectedSession, let project = model.project(for: meta) {
             ProjectWorkspaceView(meta: meta, project: project).id(project.id)
         } else {
@@ -186,6 +192,7 @@ private struct ProjectWorkspaceView: View {
                         }, panel: .browser, size: geometry.size)
                     }
                     if visible(.changes) { place(ProjectChangesView(project: project), panel: .changes, size: geometry.size) }
+                    if visible(.review) { place(ProjectCodeReviewView(project: project).id(project.id), panel: .review, size: geometry.size) }
                     if visible(.terminal), model.projectRuntimeTools[project.id]?.terminal != nil {
                         place(WorkspaceNativePane(panel: .terminal, projectID: project.id) {
                             ProjectTerminalView(project: project, isVisible: true)

@@ -135,6 +135,10 @@ extension DiffFile {
             new += 1
         }
     }
+
+    fileprivate mutating func appendUnifiedLine(_ line: String, old: inout Int, new: inout Int) {
+        Self.append(line, old: &old, new: &new, to: &lines)
+    }
 }
 
 /// Parses unified diffs, as printed by `git diff` or reported by an agent.
@@ -174,11 +178,10 @@ public enum DiffParser {
                 old = range.old
                 new = range.new
                 inHunk = true
-            } else if inHunk, var file = current {
+            } else if inHunk {
                 // `split` leaves a trailing empty element that is not a diff line.
                 if line.isEmpty { continue }
-                DiffFile.append(line, old: &old, new: &new, to: &file.lines)
-                current = file
+                current?.appendUnifiedLine(line, old: &old, new: &new)
             }
         }
         flush()
@@ -190,7 +193,8 @@ public enum DiffParser {
         let parts = line.split(separator: " ")
         guard parts.count >= 3,
             let old = Int(parts[1].dropFirst().split(separator: ",").first ?? ""),
-            let new = Int(parts[2].dropFirst().split(separator: ",").first ?? "")
+            let new = Int(parts[2].dropFirst().split(separator: ",").first ?? ""),
+            (0...Int.max / 2).contains(old), (0...Int.max / 2).contains(new)
         else { return nil }
         return (old, new)
     }
@@ -204,8 +208,40 @@ public enum DiffParser {
     }
 
     private static func stripPrefix(_ path: String) -> String {
-        let trimmed = path.split(separator: "\t").first.map(String.init) ?? path
+        var trimmed = path.split(separator: "\t").first.map(String.init) ?? path
+        if trimmed.hasPrefix("\""), trimmed.hasSuffix("\"") { trimmed = decodeGitPath(trimmed) }
         if trimmed.hasPrefix("a/") || trimmed.hasPrefix("b/") { return String(trimmed.dropFirst(2)) }
         return trimmed
+    }
+
+    private static func decodeGitPath(_ quoted: String) -> String {
+        let bytes = Array(quoted.utf8.dropFirst().dropLast())
+        var result: [UInt8] = []
+        var index = 0
+        while index < bytes.count {
+            let byte = bytes[index]
+            index += 1
+            guard byte == 92, index < bytes.count else { result.append(byte); continue }
+            let escaped = bytes[index]
+            index += 1
+            if (48...51).contains(escaped), index + 1 < bytes.count,
+               (48...55).contains(bytes[index]), (48...55).contains(bytes[index + 1]) {
+                result.append((escaped - 48) * 64 + (bytes[index] - 48) * 8 + (bytes[index + 1] - 48))
+                index += 2
+            } else {
+                let decoded: UInt8 = switch escaped {
+                case 97: 7
+                case 98: 8
+                case 116: 9
+                case 110: 10
+                case 118: 11
+                case 102: 12
+                case 114: 13
+                default: escaped
+                }
+                result.append(decoded)
+            }
+        }
+        return String(decoding: result, as: UTF8.self)
     }
 }

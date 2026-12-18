@@ -42,10 +42,11 @@ run("features", [s("wait", seconds=1), s("agentsMock", seconds=.05), s("size", w
     s("shot", path=str(root / "workflows-dark.png")), s("quit")])
 run("restore", [s("wait", seconds=1), s("agentsMock"), s("engineeringFeatures", phase="restore"), s("quit")])
 run("delivery-setup", [s("wait", seconds=1), s("deliveryCheck", phase="setup"),
-    s("assertMarker", name="space-ticket-delivery"), s("clickMarker", name="space-ticket-delivery"),
+    s("assertMarker", name="space-ticket-start-work"), s("clickMarker", name="space-ticket-start-work"), s("clickMarker", name="ticket-mode-Software Factory"),
     s("assertMarker", name="delivery-defaults-sheet"),
     s("captureMarker", name="delivery-defaults-sheet", path=str(root / "delivery-defaults.png")), s("quit")])
 run("delivery", [s("wait", seconds=1), s("deliveryCheck", phase="prepare"),
     s("assertMarker", name="space-ticket-delivery"), s("clickMarker", name="space-ticket-delivery"),
-    s("deliveryCheck"), s("quit")])
+    s("deliveryCheck"), s("assertMarker", name="ticket-factory-timeline"),
+    s("shot", path=str(root / "factory-timeline.png"), sheet=True), s("quit")])
 print("Device access, workflow execution/approval/isolation/recovery, hosting UI and persistence passed. Evidence:", root)

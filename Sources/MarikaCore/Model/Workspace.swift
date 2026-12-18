@@ -38,6 +38,9 @@ public struct Project: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var artifacts: [ProjectArtifact]?
     public var research: [ResearchRun]?
     public var comparisons: [ModelComparison]?
+    public var codeReviewRules: [CodeReviewRule]?
+    public var codeReviewRuns: [CodeReviewRun]?
+    public var codeReviewDrafts: [CodeReviewDraft]?
     public var knowledge: ProjectKnowledge?
     public var taskQueue: AgentTaskQueue?
     public var taskActivity: [TaskActivity]?
@@ -52,6 +55,7 @@ public struct Project: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var iPhoneApp: IPhoneAppSettings?
     public var workflows: [AutomationWorkflow]?
     public var workflowRuns: [WorkflowRun]?
+    public var ticketStartMode: TicketStartMode?
     public var ticketDeliveryDefaults: TicketDeliveryDefaults?
     public var releaseNotesDraft: String?
     public var preparedRelease: PreparedRelease?
@@ -71,13 +75,14 @@ public struct Project: Codable, Equatable, Hashable, Sendable, Identifiable {
 public struct SessionDraft: Codable, Equatable, Hashable, Sendable {
     public var text: String
     public var images: [ImageAttachment]
+    public var files: [MessageContextFile]?
 
     public init(text: String = "", images: [ImageAttachment] = []) {
         self.text = text
         self.images = images
     }
 
-    public var isEmpty: Bool { text.isEmpty && images.isEmpty }
+    public var isEmpty: Bool { text.isEmpty && images.isEmpty && files?.isEmpty != false }
 }
 
 public struct SessionMeta: Codable, Equatable, Hashable, Sendable, Identifiable {
@@ -91,6 +96,7 @@ public struct SessionMeta: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var conversationID: String?
     public var model: String?
     public var effort: String?
+    public var chatIntent: ChatIntent?
     public var serviceTier: String?
     public var mode: ApprovalMode
     public var totalCostUSD: Double?
@@ -99,6 +105,7 @@ public struct SessionMeta: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var agentTask: AgentTask?
     /// A provider switch starts a fresh harness; seed it with the visible conversation on send.
     public var needsProviderContext: Bool?
+    public var excludedHandoffEntries: Set<ProviderHandoff.Entry.ID>?
     public var agentHandle: String?
     public var previousProviderCostUSD: Double?
     /// A user-requested handoff to apply once the current turn becomes idle.
@@ -153,6 +160,7 @@ public struct AgentTask: Codable, Equatable, Hashable, Sendable {
     public var designImportID: UUID?
     public var modelWorkflowID: String?
     public var automationRunID: UUID?
+    public var codeReviewRunID: UUID?
 
     public init(prompt: String, parentSessionID: UUID? = nil) {
         self.prompt = prompt

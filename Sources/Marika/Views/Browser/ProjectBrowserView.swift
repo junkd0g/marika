@@ -49,7 +49,7 @@ struct ProjectBrowserView: View {
             if project.previewConfiguration != nil || detectedPreview != nil || model.projectRuntimeTools[project.id]?.preview != nil {
                 previewBar
             }
-            tabs
+            if browser.pages.count > 1 { tabs }
             navigation.zIndex(10)
             if let page = browser.selectedPage, let agent = browser.agentTabs[page.id] {
                 HStack(spacing: 8) {
@@ -251,6 +251,9 @@ struct ProjectBrowserView: View {
                 if browser.selectedPage?.isLoading == true { browser.selectedPage?.webView.stopLoading() }
                 else { browser.selectedPage?.reload() }
             }.disabled(browser.selectedPage?.url == nil)
+            if browser.pages.count <= 1 {
+                iconButton("plus", label: "New browser tab (⌘T)") { browser.newTab() }
+            }
             addressBar.padding(.horizontal, 5).layoutPriority(1)
             iconButton("clock", label: "History and bookmarks") { browser.showLibrary("History") }
             iconButton("arrow.down.circle", label: "Downloads") { browser.showsDownloads.toggle() }
@@ -428,27 +431,22 @@ struct ProjectBrowserView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     VStack(alignment: .leading, spacing: 8) {
                         Image(systemName: "globe").font(.system(size: 30, weight: .light)).foregroundStyle(Color.accentColor).padding(.bottom, 5)
-                        Text("Your project, on the web.").font(.system(size: 26, weight: .semibold))
-                        Text("Search the web, open a site, or preview what you're building.")
-                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                        Text("Preview your project").font(.title.bold())
+                        Text("Choose a local port or file. Press ⌘L to enter a web address.").foregroundStyle(.secondary)
                     }
-                    Button(action: focusAddress) {
-                        HStack {
-                            Image(systemName: "magnifyingglass")
-                            Text("Search or enter address")
-                            Spacer()
-                            Text("⌘L").font(.system(size: 11))
-                        }.font(.system(size: 13)).foregroundStyle(.secondary)
-                            .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline) }
-                    }.buttonStyle(.plain)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("LOCAL PREVIEWS").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            Button("localhost:3000") { open("http://localhost:3000") }
-                            Button("localhost:5173") { open("http://localhost:5173") }
-                            Button("Open HTML…", action: chooseFile)
-                        }.controlSize(.small)
+                        ForEach([3000, 5173, 8080], id: \.self) { port in
+                            Button { open("http://localhost:\(port)") } label: {
+                                HStack {
+                                    Image(systemName: "network").foregroundStyle(Theme.action)
+                                    Text(verbatim: "localhost:\(port)").font(.body.monospaced())
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+                                }
+                            }.buttonStyle(WorkspaceButtonStyle())
+                        }
+                        Button("Open HTML file…", systemImage: "doc", action: chooseFile)
+                            .buttonStyle(WorkspaceButtonStyle(kind: .quiet))
                     }
                     if !browser.library.bookmarks.isEmpty {
                         startSection("BOOKMARKS", locations: Array(browser.library.bookmarks.prefix(4)))
@@ -563,10 +561,11 @@ struct ProjectBrowserView: View {
                             label: { ["Tablet": "Tablet · 768", "Mobile": "Mobile · 390"][$0] ?? $0 }, symbol: "macwindow", height: 28)
                 .frame(width: 150)
             Button { chooseAgentAccess() } label: {
-                if compact { Image(systemName: browser.agentAccessEnabled ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.xmark").frame(width: 24, height: 28) }
-                else { Label(browser.agentAccessEnabled ? "Agent access on" : "Agent access off", systemImage: "person.crop.circle").fixedSize() }
+                if compact { Image(systemName: browser.agentAccessEnabled ? "lock.open.fill" : "lock.fill").frame(width: 24, height: 28) }
+                else { Label(browser.agentAccessEnabled ? "Agent access on" : "Agent access off", systemImage: browser.agentAccessEnabled ? "lock.open.fill" : "lock.fill").fixedSize() }
             }
             .buttonStyle(.plain)
+            .foregroundStyle(browser.agentAccessEnabled ? Theme.action : Theme.ink)
             .accessibilityLabel("Agent access")
             .accessibilityValue(browser.agentAccessEnabled ? "On" : "Off")
             .help(browser.agentAccessEnabled ? "Agent access is on for all tabs in this project. Click to turn it off." : "Agent access is off for all tabs in this project. Click to turn it on.")

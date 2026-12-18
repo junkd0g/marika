@@ -58,6 +58,55 @@ public actor RepositoryActions {
     }
     public func remoteURL() async throws -> String { try await git(["remote", "get-url", "origin"]).output.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    public func codeReviewBranchPatch(base: String, head: String) async throws -> String {
+        guard base != head else { throw AgentError.launchFailed("Choose two different branches.") }
+        let baseSHA = try await commitID("refs/heads/" + base)
+        let headSHA = try await commitID("refs/heads/" + head)
+        return try await git(reviewDiffArguments + [baseSHA + "..." + headSHA, "--"]).output
+    }
+
+    public func codeReviewWorkingPatch(base: String? = nil) async throws -> String {
+        var patch = ""
+        if let base {
+            guard [40, 64].contains(base.count), base.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw AgentError.launchFailed("The worktree review baseline is invalid.")
+            }
+            patch = try await git(reviewDiffArguments + [base, "--"]).output
+        } else if let head = try? await commitID("HEAD") {
+            patch = try await git(reviewDiffArguments + [head, "--"]).output
+        } else {
+            patch = try await git(reviewDiffArguments + ["--cached", "--"]).output
+            patch += try await git(reviewDiffArguments + ["--"]).output
+        }
+        let untracked = try await git(["ls-files", "--others", "--exclude-standard", "-z"]).output
+        for path in untracked.split(separator: "\0") {
+            try checkReviewSize(patch)
+            let result = try await git(reviewDiffArguments + ["--no-index", "--", "/dev/null", String(path)], checked: false)
+            guard !result.timedOut, result.status == 0 || result.status == 1 else {
+                throw AgentError.launchFailed("Couldn't capture the new file \(path).")
+            }
+            patch += result.output
+        }
+        try checkReviewSize(patch)
+        return patch
+    }
+
+    private var reviewDiffArguments: [String] { ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"] }
+
+    private func commitID(_ revision: String) async throws -> String {
+        let sha = try await git(["rev-parse", "--verify", "--end-of-options", revision + "^{commit}"]).output.trimmingCharacters(in: .newlines)
+        guard [40, 64].contains(sha.count), sha.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw AgentError.launchFailed("Couldn't resolve the selected Git revision.")
+        }
+        return sha
+    }
+
+    private func checkReviewSize(_ patch: String) throws {
+        guard patch.utf8.count <= CodeReviewSnapshot.maximumBytes else {
+            throw AgentError.launchFailed("The review diff exceeds 4 MB. Choose a smaller set of changes.")
+        }
+    }
+
     /// A local preview of the committed branch. No fetch, push, or hosting request happens here.
     public func pullRequestBranch(target: String? = nil) async throws -> PullRequestBranch {
         let origin = try await remoteURL()

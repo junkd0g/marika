@@ -12,6 +12,7 @@ struct ComposerView: View {
     @State private var highlightedCommand = 0
     @State private var isConfirmingBypass = false
     @State private var showsAgentSettings = false
+    @State private var showsContext = false
     @State private var isDropTargeted = false
     @State private var isRoutingMessage = false
     @State private var routingError: String?
@@ -36,7 +37,8 @@ struct ComposerView: View {
         guard model.allowsStoreSharing else { return false }
         #endif
         if session.meta.agent == .gemini, session.isBusy, !trimmedDraft.hasPrefix("@") { return false }
-        return (!trimmedDraft.isEmpty || !session.draftImages.isEmpty) && (isAgentAvailable || trimmedDraft.hasPrefix("@")) && !isRoutingMessage && pendingImages == 0
+        return (!trimmedDraft.isEmpty || !session.draftImages.isEmpty || session.draftFiles.contains(where: \.included))
+            && (isAgentAvailable || trimmedDraft.hasPrefix("@")) && !isRoutingMessage && pendingImages == 0
             && (session.pendingApproval == nil || !trimmedDraft.isEmpty)
     }
 
@@ -51,6 +53,8 @@ struct ComposerView: View {
         if session.meta.agent == .gemini, session.isBusy { return "Draft your next message…" }
         if session.pendingApproval != nil { return "Or tell the agent what to do instead…" }
         if session.isBusy { return "Add to this turn…" }
+        if intent == .ask { return "Ask a question about your project…" }
+        if intent == .plan { return "Describe the change to plan…" }
         return session.hasStarted ? "Ask a follow-up, or @mention an agent…" : "Ask anything, or describe a task…"
     }
 
@@ -100,8 +104,40 @@ struct ComposerView: View {
         }
     }
 
+    private var notificationControl: some View {
+        let enabled = model.workspace.preferences.taskNotifications ?? true
+        return Menu {
+            Toggle("Task notification banners", isOn: Binding(
+                get: { model.workspace.preferences.taskNotifications ?? true },
+                set: { value in model.setPreferences { $0.taskNotifications = value } }
+            ))
+            Text("Applies to all tasks while Marika is in the background.")
+        } label: {
+            Image(systemName: enabled ? "bell" : "bell.slash")
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("Task notifications")
+        .help("Task notifications are " + (enabled ? "on" : "off"))
+    }
+
     private var editorPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if session.isBusy {
+                HStack(spacing: 8) {
+                    Text(session.progressLabel).lineLimit(1).help(session.progressLabel)
+                    Spacer(minLength: 0)
+                    WorkTiming(start: session.turnStartedAt, last: session.lastProgressAt)
+                    notificationControl
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .help("You can switch views. Keep Marika running to continue. Press Escape to stop.")
+                if session.watchingGitHubActions {
+                    HStack {
+                        Text("You can switch views. Keep Marika running to continue.")
+                        if let url = session.activeRunURL { Link("View run", destination: url) }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let queued = session.meta.queuedAgent {
                 HStack(alignment: .firstTextBaseline) {
                     Label("\(queued.shortName) takes over after this turn.", systemImage: "clock")
@@ -130,9 +166,12 @@ struct ComposerView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if session.draftFiles.contains(where: \.included) {
+                fileAttachments
+            }
             ComposerTextView(
                 text: $session.draft, placeholder: placeholder,
-                isActive: conversationIsVisible && !isRoutingMessage && pendingImages == 0,
+                isActive: conversationIsVisible && !isRoutingMessage && pendingImages == 0 && !showsContext,
                 minimumHeight: session.hasStarted ? 44 : 68,
                 focusToken: [session.id, model.composerFocusRequest],
                 onSubmit: { submit() }, onPasteImage: { data in addImage(data: data) }, onKey: { key in handleKey(key) }
@@ -155,7 +194,7 @@ struct ComposerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 20)
         .padding(.bottom, 14)
-        .background(Theme.composer, in: RoundedRectangle(cornerRadius: Theme.composerRadius, style: .continuous))
+        .background { RoundedRectangle(cornerRadius: Theme.composerRadius).fill(Theme.composer).shadow(color: .black.opacity(0.07), radius: 8, y: 3) }
         .overlay { RoundedRectangle(cornerRadius: Theme.composerRadius, style: .continuous).strokeBorder(Theme.hairline) }
         .overlay {
             if isDropTargeted {
@@ -181,72 +220,127 @@ struct ComposerView: View {
         }
     }
 
+    private var intent: ChatIntent { session.meta.chatIntent ?? .build }
+
+    private var intentMenu: some View {
+        Menu {
+            ForEach(ChatIntent.allCases, id: \.self) { choice in
+                Button { session.setChatIntent(choice) } label: {
+                    menuLabel(choice.rawValue, isSelected: intent == choice)
+                }.help(choice.guidance)
+            }
+            Divider()
+            Text("Guides the next message. Permissions stay separate.")
+        } label: { Text(intent.rawValue).fontWeight(.medium) }
+        .menuStyle(.borderlessButton).fixedSize()
+        .disabled(session.pendingApproval != nil)
+        .help(intent.guidance + " This is a prompt instruction. Permissions stay separate.")
+        .accessibilityLabel("Chat intent, " + intent.rawValue)
+    }
+
     private var controls: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 attachmentButton
-                agentMenu
-                modelMenu
-                effortMenu
-                speedMenu
-                modeMenu
-                Spacer(minLength: 6)
-                if let context = session.context { ContextRing(usage: context).padding(.trailing, 6) }
-                sendControls
-            }
-            HStack(spacing: 8) {
-                attachmentButton
-                agentMenu
-                modeMenu
-                Spacer(minLength: 4)
+                intentMenu
                 agentSettings
-                if let context = session.context { ContextRing(usage: context) }
+                Spacer(minLength: 4)
+                modeMenu
+                contextButton
                 sendControls
             }
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     attachmentButton
-                    agentMenu
+                    intentMenu
                     Spacer(minLength: 4)
-                    if let context = session.context { ContextRing(usage: context) }
+                    contextButton
                     sendControls
                 }
-                HStack(spacing: 8) {
-                    modeMenu
-                    Spacer(minLength: 4)
+                HStack(spacing: 6) {
                     agentSettings
+                    Spacer(minLength: 4)
+                    modeMenu
                 }
             }
         }
         .font(.system(size: 12)).foregroundStyle(.secondary)
     }
 
-    @ViewBuilder
-    private var agentSettings: some View {
-        if !(capabilities?.models ?? []).isEmpty || modelID != nil || session.meta.agent == .codex {
-            Button { showsAgentSettings.toggle() } label: {
-                Label("Agent settings", systemImage: "slider.horizontal.3")
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            #if DEBUG
-                .background(DebugViewMarker(name: "composer-agent-settings"))
-            #endif
-            .popover(isPresented: $showsAgentSettings, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if !(capabilities?.models ?? []).isEmpty || modelID != nil {
-                        LabeledContent("Model") { modelMenu }
-                    }
-                    if !(selectedModel?.efforts ?? []).isEmpty {
-                        LabeledContent("Reasoning") { effortMenu }
-                    }
-                    if session.meta.agent == .codex {
-                        LabeledContent("Speed") { speedMenu }
-                    }
+    private var contextButton: some View {
+        Button { showsContext.toggle() } label: {
+            HStack(spacing: 5) {
+                if let usage = session.context {
+                    ContextRing(usage: usage)
+                } else {
+                    Image(systemName: "list.bullet.rectangle")
                 }
-                .frame(minWidth: 245)
-                .padding(14)
+                Text("Context")
+                if session.meta.needsProviderContext == true {
+                    Circle().fill(Theme.action).frame(width: 5, height: 5).accessibilityHidden(true)
+                }
             }
+            .padding(.horizontal, 5)
+            .frame(minHeight: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("Context")
+        .help(session.meta.needsProviderContext == true ? "Review the provider handoff" : "See what Marika includes with the next message")
+        .popover(isPresented: $showsContext, arrowEdge: .bottom) {
+            ComposerContextPreview(session: session, isMention: trimmedDraft.hasPrefix("@"))
+        }
+        #if DEBUG
+            .background(DebugViewMarker(name: "composer-context"))
+        #endif
+    }
+
+    private var fileAttachments: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(session.draftFiles.filter(\.included)) { file in
+                    Button { showsContext = true } label: {
+                        Label(file.path, systemImage: "doc")
+                            .font(.caption).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: 210)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                    .help(file.label)
+                }
+            }
+        }
+    }
+
+    private var agentSettings: some View {
+        let provider = session.meta.agent.shortName
+        let name = modelID.map { model.modelName($0, for: session.meta.agent) } ?? selectedModel?.name
+        return Button { showsAgentSettings.toggle() } label: {
+            HStack(spacing: 4) {
+                Text(provider).fixedSize()
+                if let name {
+                    Text("· " + name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 116, alignment: .leading)
+                }
+                Image(systemName: "chevron.down").font(.system(size: 9))
+            }.fixedSize(horizontal: true, vertical: false).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Choose a provider, model, reasoning effort and speed")
+        .background(SpaceContentMarker(name: "composer-agent-settings"))
+        .popover(isPresented: $showsAgentSettings, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 14) {
+                LabeledContent("Provider") { agentMenu }
+                if !(capabilities?.models ?? []).isEmpty || modelID != nil {
+                    LabeledContent("Model") { modelMenu }
+                }
+                if !(selectedModel?.efforts ?? []).isEmpty {
+                    LabeledContent("Reasoning") { effortMenu }
+                }
+                if session.meta.agent == .codex {
+                    LabeledContent("Speed") { speedMenu }
+                }
+            }.frame(minWidth: 260).padding(16)
         }
     }
 
@@ -282,7 +376,7 @@ struct ComposerView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .disabled(session.meta.agentTask?.workspace?.status == .discarded)
+            .disabled(session.meta.agentTask?.workspace?.status == .discarded || session.meta.agentTask?.codeReviewRunID != nil)
             .accessibilityLabel("Provider: " + session.meta.agent.shortName)
             .help(session.isBusy ? "Queue a provider switch after this turn" : "Switch provider for the next message; conversation and workspace are kept")
         }
@@ -396,6 +490,9 @@ struct ComposerView: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+        .disabled(session.meta.agentTask?.codeReviewRunID != nil)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background((session.meta.mode == .bypass ? Color.red : Theme.action).opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
         .help(session.meta.mode.summary(for: agent))
     }
 
@@ -421,6 +518,9 @@ struct ComposerView: View {
             .buttonStyle(.plain)
             .disabled(!canSend)
             .help("Send (Return)")
+            #if DEBUG
+                .background(DebugViewMarker(name: "composer-send"))
+            #endif
         }
     }
 
@@ -546,7 +646,7 @@ struct ComposerView: View {
         }
         guard canSend else { return }
         if trimmedDraft.hasPrefix("@") {
-            let input = UserInput(text: trimmedDraft, images: session.draftImages)
+            let input = UserInput(text: trimmedDraft, images: session.draftImages, contextFiles: session.draftFiles)
             isRoutingMessage = true
             Task {
                 defer { isRoutingMessage = false }
@@ -559,8 +659,9 @@ struct ComposerView: View {
             guard !trimmedDraft.isEmpty else { return }
             session.answer(approval, with: .denyWithFeedback(trimmedDraft))
         } else {
-            session.send(UserInput(text: trimmedDraft, images: session.draftImages))
+            session.send(UserInput(text: trimmedDraft, images: session.draftImages, contextFiles: session.draftFiles), intent: intent)
             session.draftImages = []
+            session.draftFiles = []
         }
         session.draft = ""
     }

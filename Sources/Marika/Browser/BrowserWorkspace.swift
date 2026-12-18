@@ -233,7 +233,7 @@ final class BrowserWorkspace {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func agentConfiguration(executable: URL, sessionID: UUID? = nil) async throws -> BrowserMCPConfiguration {
+    func agentConfiguration(executable: URL, sessionID: UUID? = nil, reviewOnly: Bool = false) async throws -> BrowserMCPConfiguration {
         let key = sessionID?.uuidString ?? "preview"
         if let configuration = configurations[key] { return configuration }
         if let task = bridgeTasks[key] { return try await task.value }
@@ -242,7 +242,7 @@ final class BrowserWorkspace {
             let token = UUID().uuidString + UUID().uuidString
             let bridge = try BrowserBridgeServer(token: token) { [weak self] request in
                 guard let self else { return BrowserTools.text("The project browser was closed.", error: true) }
-                if AgentTaskTools.handles(request["name"]?.string ?? "") {
+                if reviewOnly || AgentTaskTools.handles(request["name"]?.string ?? "") {
                     return await self.performAgentRequest(request, sessionID: sessionID)
                 }
                 return await self.performRecordedTool(request, sessionID: sessionID)

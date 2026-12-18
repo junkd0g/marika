@@ -27,6 +27,8 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
     public var pinnedFiles: [SpaceFilePin]
     public var ticketPrefix: String
     public var nextTicketNumber: Int
+    public var toolPins: [String]?
+    public var recentTools: [String]?
     public var section: SpaceSection
     public private(set) var sidebarShortcuts: [SpaceSidebarShortcut]
 
@@ -67,6 +69,8 @@ public struct ProjectSpace: Codable, Equatable, Sendable, Identifiable {
                   sidebarShortcuts: (try values.decodeIfPresent([String].self, forKey: .sidebarShortcuts) ?? [])
                       .compactMap(SpaceSidebarShortcut.init(rawValue:)),
                   pinnedFiles: try values.decodeIfPresent([SpaceFilePin].self, forKey: .pinnedFiles) ?? [])
+        toolPins = try values.decodeIfPresent([String].self, forKey: .toolPins)
+        recentTools = try values.decodeIfPresent([String].self, forKey: .recentTools)
     }
 
     public mutating func moveSidebarShortcut(_ shortcut: SpaceSidebarShortcut, to target: SpaceSidebarShortcut) {

@@ -23,7 +23,7 @@ struct ProjectContainersView: View {
     @State private var width: CGFloat = 1000
     @State private var diagnostics: ContainerDiagnosticRequest?
     @State private var recovery: ContainerRecoveryRequest?
-    private var compactMonitoring: Bool { width >= 600 && width < 850 && [.logs, .metrics].contains(workspace.display) }
+    private var compactMonitoring: Bool { width >= 600 && width < 850 && (investigating || [.logs, .metrics].contains(workspace.display)) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,9 +37,23 @@ struct ProjectContainersView: View {
                 HStack { ProgressView().controlSize(.small); Text(workspace.operationTitle); Spacer(); Button("Cancel") { workspace.cancelOperation() } }
                     .font(.callout).padding(12).background(Theme.surface)
             }
-            HStack(spacing: 0) {
-                content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if width >= 1000, workspace.selected != nil, ![ContainerViewMode.health, .logs, .metrics].contains(workspace.display) { Divider(); details.frame(width: 310) }
+            if investigating {
+                if width >= 810 {
+                    HStack(spacing: 0) {
+                        workloads.frame(width: min(420, width * 0.33))
+                        Divider()
+                        logExplorer
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    workloads.frame(height: 116)
+                    Divider()
+                    logExplorer
+                }
+            } else {
+                HStack(spacing: 0) {
+                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if width >= 1000, workspace.selected != nil, ![ContainerViewMode.health, .logs, .metrics].contains(workspace.display) { Divider(); details.frame(width: 310) }
+                }
             }
             if !workspace.output.isEmpty {
                 HStack { Text(workspace.operationTitle).font(.caption); Spacer(); Button("Operation output") { workspace.showsOutput = true }.font(.caption) }.padding(10).background(Theme.panel)
@@ -61,7 +75,14 @@ struct ProjectContainersView: View {
             if value != .metrics { workspace.metrics.pause() }
             if value == .health { workspace.selectedID = nil; Task { await workspace.refreshHealth() } }
         }
-        .onChange(of: workspace.selectedID) { _, next in if next != nil, width < 1000, ![ContainerViewMode.logs, .health, .metrics].contains(workspace.display) { compactDetails = true } }
+        .onChange(of: workspace.logs.sourceID) { _, id in
+            guard investigating, workspace.logs.backend == .runtime else { return }
+            workspace.selectedID = workspace.inventory.resources.first { $0.id == id }?.id
+        }
+        .onChange(of: workspace.selectedID) { _, next in
+            if investigating { syncLogSource() }
+            else if next != nil, width < 1000, ![ContainerViewMode.logs, .health, .metrics].contains(workspace.display) { compactDetails = true }
+        }
         .sheet(item: $form) { ContainerCreationSheet(workspace: workspace, request: $0) }
         .sheet(item: $diagnostics) { ContainerDiagnosticsView(workspace: workspace, request: $0) }
         .sheet(item: $recovery) { ContainerRecoveryView(workspace: workspace, request: $0) }
@@ -78,6 +99,54 @@ struct ProjectContainersView: View {
         .background(DebugViewMarker(name: "project-containers"))
         #endif
     }
+    private var investigating: Bool {
+        model.layout(for: project.id).showsServiceLogs == true && [.map, .list].contains(workspace.display)
+    }
+
+    private var workloads: some View {
+        VStack(spacing: 0) {
+            HStack {
+                WorkspaceSearchField(placeholder: "Filter workloads", text: $workspace.filter)
+                if width < 810 { closeLogSplit }
+            }.padding(8)
+            if workspace.target == nil {
+                Text("Select a Docker or Kubernetes context above.").foregroundStyle(.secondary).padding(.horizontal)
+            } else if visibleResources.isEmpty {
+                Text(workspace.isLoading ? "Loading…" : "No matching workloads").foregroundStyle(.secondary)
+            } else { resourceList }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var closeLogSplit: some View {
+        Button("Close split", systemImage: "rectangle.split.2x1") {
+            var layout = model.layout(for: project.id)
+            layout.showsServiceLogs = nil
+            model.updateLayout(layout, for: project.id)
+        }.buttonStyle(.link).fixedSize().background(SpaceContentMarker(name: "incident-close"))
+    }
+
+    private var logExplorer: some View {
+        VStack(spacing: 0) {
+            if width >= 810 {
+                HStack {
+                    Text(workspace.logs.backend == .runtime ? "Workload logs" : "Enter a LogQL query to search Loki.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    closeLogSplit
+                }.padding(.horizontal, 16).padding(.vertical, 8)
+                Divider()
+            }
+            ContainerLogsView(project: project, workspace: workspace, logs: workspace.logs)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).onAppear { syncLogSource() }
+    }
+
+    private func syncLogSource() {
+        guard workspace.logs.backend == .runtime, let selected = workspace.selected,
+              workspace.logs.sourceID != selected.id else { return }
+        workspace.logs.reset()
+        if selected.supportsLogQuery { workspace.logs.sourceID = selected.id }
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -126,6 +195,7 @@ struct ProjectContainersView: View {
                     }, symbol: "server.rack", height: 34).frame(maxWidth: 380).disabled(workspace.isBusy)
                 if workspace.settings.provider == .kubernetes {
                     HStack(spacing: 4) {
+                        if width >= 680 { Text("Namespace").font(.caption).foregroundStyle(.secondary) }
                         TextField("Namespace or *", text: $namespace).textFieldStyle(.workspace).frame(width: 130)
                             .onSubmit { workspace.changeNamespace(namespace) }.onAppear { namespace = workspace.settings.namespace }
                             .onChange(of: workspace.settings.namespace) { _, value in namespace = value }
@@ -166,9 +236,23 @@ struct ProjectContainersView: View {
         } else if workspace.display == .health, workspace.settings.provider == .kubernetes {
             VStack(spacing: 0) { viewPicker.padding(12).frame(maxWidth: .infinity, alignment: .trailing); ContainerHealthView(workspace: workspace) }
         } else if workspace.target == nil {
-            VStack { viewPicker.padding(12).frame(maxWidth: .infinity, alignment: .trailing); ContentUnavailableView("Connect an engine", systemImage: "shippingbox", description: Text(workspace.settings.provider == .docker
-                ? workspace.dockerError ?? "Create a Docker context or start Docker Desktop, then refresh."
-                : workspace.kubeError ?? "Add a kubeconfig context or create a local kind cluster from New.")) }
+            VStack {
+                viewPicker.padding(12).frame(maxWidth: .infinity, alignment: .trailing)
+                ContentUnavailableView {
+                    Label(workspace.settings.provider == .docker ? "Find a Docker engine" : "Connect a Kubernetes cluster", systemImage: "shippingbox")
+                } description: {
+                    Text(workspace.settings.provider == .docker
+                        ? workspace.dockerError ?? "Start Docker Desktop or create a Docker context, then refresh."
+                        : workspace.kubeError ?? "Choose a kubeconfig context, then open Health to inspect the cluster.")
+                } actions: {
+                    Button("Refresh connections") { Task { await workspace.discover(); await workspace.refresh() } }
+                        .disabled(workspace.isBusy || workspace.isLoading)
+                    if workspace.settings.provider == .kubernetes, let docker = workspace.dockerTargets.first(where: { $0.isLocalDocker }) {
+                        Button("Set up a local cluster…") { form = ContainerFormRequest(kind: .cluster, target: docker, scope: workspace.scope) }
+                            .disabled(workspace.isBusy)
+                    }
+                }
+            }
         } else {
             VStack(spacing: 0) {
                 HStack {
@@ -182,21 +266,28 @@ struct ProjectContainersView: View {
                         description: Text(workspace.settings.provider == .docker ? "Run an image or start this project's Compose stack." : "Choose a namespace or apply a manifest to this context."))
                 } else if workspace.display == .map { ContainerTopologyView(workspace: workspace) }
                 else {
-                    List(selection: $workspace.selectedID) {
-                        ForEach(workspace.resources) { resource in
-                            HStack(spacing: 10) {
-                                Image(systemName: resource.kind.symbol).foregroundStyle(resource.condition.color).frame(width: 22)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(resource.name).font(.system(size: 13, weight: .medium))
-                                    Text(resource.namespace.isEmpty ? resource.image : resource.namespace + " · " + resource.kind.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer(); Text(resource.status).font(.caption).foregroundStyle(resource.condition.color)
-                            }.padding(.vertical, 8).tag(resource.id)
-                        }
-                    }.listStyle(.plain).scrollContentBackground(.hidden)
+                    resourceList
                 }
             }
         }
+    }
+    private var visibleResources: [ContainerResource] {
+        investigating ? workspace.resources.filter(\.supportsLogQuery) : workspace.resources
+    }
+
+    private var resourceList: some View {
+        List(selection: $workspace.selectedID) {
+            ForEach(visibleResources) { resource in
+                HStack(spacing: 10) {
+                    Image(systemName: resource.kind.symbol).foregroundStyle(resource.condition.color).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(resource.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Text(resource.namespace.isEmpty ? resource.image : resource.namespace + " · " + resource.kind.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(); Text(resource.status).font(.caption).foregroundStyle(resource.condition.color)
+                }.padding(.vertical, 8).tag(resource.id)
+            }
+        }.listStyle(.plain).scrollContentBackground(.hidden)
     }
     @ViewBuilder private var details: some View {
         if let resource = workspace.selected {

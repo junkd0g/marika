@@ -44,7 +44,13 @@ struct ProjectKnowledgeView: View {
                             }.padding(14).surface()
                         }
                     } else if library.entries.isEmpty {
-                        ContentUnavailableView("Build project knowledge", systemImage: "books.vertical", description: Text("Import a document or add a link or decision. Agents can propose lasting updates after completing work."))
+                        ContentUnavailableView {
+                            Label("Share a project decision", systemImage: "books.vertical")
+                        } description: {
+                            Text("Save a decision or reference so project agents can find it in future conversations.")
+                        } actions: {
+                            Button("Add a decision") { editing = KnowledgeEditorDraft() }
+                        }
                     } else {
                         ForEach(library.entries.sorted { $0.updatedAt > $1.updatedAt }) { entry in
                             Button { selection = entry.id } label: {

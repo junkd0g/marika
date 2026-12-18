@@ -2,11 +2,12 @@ import AppKit
 import MarikaCore
 import SwiftUI
 
-struct SpaceSidebarShortcuts<Content: View>: View {
+struct SpaceSidebarShortcuts<Content: View, Projects: View>: View {
     @Environment(AppModel.self) private var model
     let space: ProjectSpace
     var compact = false
     @ViewBuilder let content: (SpaceSidebarShortcut) -> Content
+    @ViewBuilder let projects: () -> Projects
     @Namespace private var coordinateSpace
     @State private var frames: [SpaceSidebarShortcut: CGRect] = [:]
     @State private var hovered: SpaceSidebarShortcut?
@@ -19,11 +20,33 @@ struct SpaceSidebarShortcuts<Content: View>: View {
         let target: SpaceSidebarShortcut?
     }
 
+    private func tool(_ shortcut: SpaceSidebarShortcut) -> WorkspaceTool? {
+        switch shortcut {
+        case .design: WorkspaceTool.find(ProjectPanel.design.rawValue)
+        case .api: WorkspaceTool.find(ProjectPanel.api.rawValue)
+        case .containers: WorkspaceTool.find(ProjectPanel.containers.rawValue)
+        default: nil
+        }
+    }
+
+    private var visible: [SpaceSidebarShortcut] {
+        space.sidebarShortcuts.filter { shortcut in
+            if let item = tool(shortcut) { return space.pinnedTools.contains(item) }
+            if shortcut == .notes || shortcut == .tickets {
+                return !space.pinnedTools.contains { $0.id.lowercased() == shortcut.rawValue }
+            }
+            return shortcut != .usage && shortcut != .pinnedContext
+        }
+    }
+
     var body: some View {
+        let firstPin = visible.first { tool($0) != nil }
         VStack(spacing: 2) {
-            ForEach(space.sidebarShortcuts, id: \.self) { shortcut in
+            ForEach(visible, id: \.self) { shortcut in
+                if shortcut == firstPin { projects() }
                 row(shortcut)
             }
+            if firstPin == nil { projects() }
         }
         .coordinateSpace(name: coordinateSpace)
     }
@@ -35,7 +58,7 @@ struct SpaceSidebarShortcuts<Content: View>: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: Self.handleWidth, height: compact ? 24 : 30)
-                .opacity(hovered == shortcut ? 1 : 0.35)
+                .opacity(hovered == shortcut ? 1 : 0)
                 .contentShape(Rectangle())
                 .overlay {
                     SidebarReorderHandle { offset, finished in
@@ -63,6 +86,9 @@ struct SpaceSidebarShortcuts<Content: View>: View {
             }
         }
         .contextMenu {
+            if let item = tool(shortcut) {
+                Button("Unpin " + item.title) { model.changeCurrentSpace { $0.togglePin(item) } }
+            }
             Button("Move Up") { moveBy(-1, shortcut) }.disabled(neighbor(-1, shortcut) == nil)
             Button("Move Down") { moveBy(1, shortcut) }.disabled(neighbor(1, shortcut) == nil)
         }
@@ -88,7 +114,7 @@ struct SpaceSidebarShortcuts<Content: View>: View {
     }
 
     private func neighbor(_ offset: Int, _ shortcut: SpaceSidebarShortcut) -> SpaceSidebarShortcut? {
-        let items = space.sidebarShortcuts
+        let items = visible
         guard let index = items.firstIndex(of: shortcut), items.indices.contains(index + offset) else { return nil }
         return items[index + offset]
     }

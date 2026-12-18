@@ -52,6 +52,14 @@ public actor GitHostingService {
         let items = try HostingAPI.parse(json, repo: repo, kind: kind)
         return HostingPage(items: items, hasMore: repo.provider == .bitbucket ? json["next"]?.string != nil : (json.array?.count ?? 0) >= 50)
     }
+    public func pullRequest(_ repo: HostingRepository, number: Int) async throws -> HostingItem {
+        let request = try HostingAPI.pullRequest(repo, number: number)
+        let response = try JSONValue(parsing: await transport(repo, request, false))
+        guard let item = try HostingAPI.parse([response], repo: repo, kind: .pullRequest).first, item.number == number else {
+            throw AgentError.launchFailed("The host did not return pull request #\(number).")
+        }
+        return item
+    }
     public func create(_ repo: HostingRepository, kind: HostingItemKind, title: String, body: String, source: String = "", target: String = "", draft: Bool = true) async throws -> HostingItem {
         let request = try HostingAPI.create(repo, kind: kind, title: title, body: body, source: source, target: target, draft: draft)
         let json = try JSONValue(parsing: await transport(repo, request, false))
@@ -87,6 +95,38 @@ public actor GitHostingService {
             return (json.array ?? []).map { "--- \($0["old_path"]?.string ?? "")\n+++ \($0["new_path"]?.string ?? "")\n\($0["diff"]?.string ?? "")" }.joined(separator: "\n")
         }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    public func codeReviewDiff(_ repo: HostingRepository, item: HostingItem) async throws -> String {
+        let request = try HostingAPI.diff(repo, item: item)
+        guard repo.provider == .gitlab else {
+            let data = try await transport(repo, request, true)
+            guard data.count < CodeReviewSnapshot.maximumBytes else {
+                throw AgentError.launchFailed("The pull request diff reached the 4 MB limit.")
+            }
+            return String(decoding: data, as: UTF8.self)
+        }
+
+        var patch = ""
+        for page in 1...100 {
+            let data = try await transport(repo, HostingRequest(path: request.path + "&page=\(page)"), true)
+            guard let files = try JSONValue(parsing: data).array else {
+                throw AgentError.launchFailed("GitLab did not return a diff for this merge request.")
+            }
+            for file in files {
+                guard file["collapsed"]?.bool != true, file["too_large"]?.bool != true,
+                      let old = file["old_path"]?.string, let new = file["new_path"]?.string,
+                      let hunks = file["diff"]?.string else {
+                    throw AgentError.launchFailed("GitLab omitted part of the diff. Review the branches locally.")
+                }
+                patch += "diff --git a/\(old) b/\(new)\n--- a/\(old)\n+++ b/\(new)\n\(hunks)\n"
+                guard patch.utf8.count <= CodeReviewSnapshot.maximumBytes else {
+                    throw AgentError.launchFailed("The merge request diff exceeds 4 MB.")
+                }
+            }
+            if files.count < 100 { return patch }
+        }
+        throw AgentError.launchFailed("This merge request has too many files to capture. Review a smaller set of changes.")
     }
 }
 

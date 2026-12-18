@@ -14,8 +14,7 @@ Changes apply to the next turn in chats that use the default.
 
 ## Spaces and project navigation
 
-Organize projects into **spaces** in the left sidebar. Click anywhere on a named row in the
-**Spaces** list to switch; **+** creates one. The active space has a tinted row and checkmark.
+Click the current Space name at the top of the sidebar to switch Spaces. Use **…** to manage the Space.
 Each space remembers its last project, chat, and editor state. New
 projects belong to the current space. The folder picker names the destination and shows other
 spaces that already have the selected folder. Each space keeps its own conversation for it.
@@ -25,6 +24,17 @@ or delete it. Deleting a space moves its projects, notes and tickets to the spac
 files, conversations and ticket IDs are kept. Existing projects start in **Personal**. **⌃⌥← / ⌃⌥→** switch
 spaces, and **Navigate → Switch Space** and the command palette list them by name. Running
 agents keep working when you switch, with activity dots beside their spaces.
+
+Open **Home** to resume a conversation, check active work or see which requests need attention.
+Select a project and describe a task. **Continue in Chat** creates a separate unsent draft and keeps your
+previous chat intact. **Create ticket** saves the task to the selected project and opens its details.
+Neither action starts an agent. Text still in the Home prompt is kept only while the window stays open.
+A project's **Overview** narrows the list to that project. **Tickets** under a project filters the board,
+while **All tickets** and **Notes** cover the whole Space.
+
+Choose **All tools** or the **+** in the tab row to browse by task. Search for a term like
+“Kubernetes” or “diff”, pin tools to the sidebar or reopen one from **Recent**. Each Space remembers
+its own pins and five most recent tools. **⌘K** also finds tools, commands, projects and layouts.
 
 Drag a shortcut by its handle to reorder it in the current space. Its context menu also offers
 **Move Up** and **Move Down**. Each space keeps its own order.
@@ -86,11 +96,19 @@ In a ticket’s **Details**, use **Add Media** to import images, videos, or audi
 from the clipboard. You can also drop files into the **Media** section. Click an attachment to preview
 it inside Marika. Saved copies stay with the ticket when the original file moves.
 
-In a ticket's Properties, choose a project and **Link notes** from the same space. **Start work**
-opens the agent launch form with the ticket and selected notes included automatically; add optional
-instructions, choose a provider and permissions, then start. The ticket moves to In Progress and
-its **Work** tab shows live activity, approvals and blockers. Open the agent to respond to an approval
-or continue the conversation. The chat's result actions link back to the ticket.
+Choose a project in the ticket's **Properties** and use **Link notes** for relevant notes.
+**Start work** offers three ways to proceed.
+
+- **Ask an agent** opens a conversation with the ticket and linked context.
+- **Run autonomously** prepares a single agent task. Check permissions and isolation before launching.
+- **Software Factory** uses a local Git project. Select the models for scoping, coding, reviews and QA.
+  Set a project test command and a limit on attempts. Review and QA findings go back to the author
+  for fixes. Open **Work** to see the latest attempt, expand earlier attempts and inspect each agent's output.
+
+Configure the team in **Overview → Software Factory** without starting work. The ticket's main button
+remembers the project's last launch choice. With saved Factory defaults it can start a run immediately.
+Use the adjacent arrow to change modes or edit settings. The **Work** tab also shows approvals and
+blockers. Open the linked chat to respond.
 
 When the agent finishes, review its reply and changed files, then run checks from Work. Failed,
 incomplete or outdated checks prevent acceptance. **Accept result** marks the ticket Done; if no
@@ -253,7 +271,7 @@ and red marks removals, including connections. Restore replaces the current canv
 undone. Locked layers must match the snapshot or be unlocked before restoring it. These are
 local design snapshots, separate from Git history.
 
-## Needs attention
+## Inbox
 
 Open **Needs attention** in the sidebar or press **⇧⌘I**. The inbox shows pending approvals and
 input requests first, then blocked agents, failed or incomplete checks, and results awaiting review.
@@ -268,8 +286,9 @@ that was working when the app closed offers a link to continue its chat after re
 
 ## Project tabs
 
-Use the **+** menu in the tab row to open **Code**, **Stats**, **Browser**, **Agents**,
-**Changes**, **Terminal**, **Pipelines**, or **API**. The same menu is available at every window size.
+Use **+** in the tab row to open the tool library. **API Client → Import OpenAPI** accepts local
+OpenAPI 3 JSON files up to 8 MB. Select the routes to save as editable templates. Check the server
+and supply parameter values, headers and request bodies before sending.
 **Chat** stays pinned at the beginning. Opening a view again selects its existing tab.
 Each tool tab has an **×** to close it; its context menu can
 close other tabs or move it left or right. Each project remembers its open tabs, order and selected
@@ -290,6 +309,15 @@ Use the split menu in the toolbar to change orientation or **Close Split**. File
 browser pages stay with the project. See the [split screenshots](screenshots.md#side-by-side-workspace).
 
 ## Project channels and agent conversations
+
+Choose **Ask** to request an explanation, **Plan** to request steps for review, or **Build** for ordinary
+agent behavior. Ask and Plan add guidance to the message. Permissions are controlled separately in
+agent settings. Slash commands pass through unchanged. Review attached context before sending.
+
+During a turn, Chat shows the current activity, elapsed time and time since the last update.
+A running GitHub CLI watch command can show **Waiting for GitHub Actions** and a **View run** link
+when its output includes a GitHub run URL. Use the bell to change background task banners for all
+projects. You can switch views while an agent works. Keep Marika running for local work.
 
 Chat includes a **#project** channel and direct conversations with the project's agents, with live status, unread replies and agent search. Type **@** to choose an agent, then send a message to its conversation. Drafts and attachments stay with each chat, and switching projects or tabs restores your last conversation. The outer sidebar remains project-only.
 
@@ -341,7 +369,7 @@ live conversations locally; it sends no messages to a provider and leaves your d
 
 ## Launch and review task agents
 
-Choose **New Agent** (⇧⌘N) to give Claude or Codex a task in a separate chat. Choose its
+Choose **Project actions (…) → Launch Agent** (⇧⌘N) to give Claude or Codex a task in a separate chat. Choose its
 model and permissions, optionally include the selected file, and monitor progress from Agents.
 Set an optional agent name when launching; otherwise Marika suggests a short name from the task.
 The pencil beside the agent name in Agents or its Chat header renames it without changing its
@@ -709,4 +737,8 @@ Select previously imported layers and reopen **Import** to update that selection
 
 ### Saved workspace layouts
 
-The layout button in the tab row offers **Design**, **Debug**, **Services** and **Review** arrangements. Save the current split under a project-specific name, reapply it later, or remove it from the menu. The command palette lists the same layouts. Layouts restore visible tools and split direction/size while preserving current files, editor buffers, chats and browser history. A project can keep up to 20 named layouts.
+Try a layout on Home or use **Layout** in the tab row to see pairings for the current tool.
+**Fix a bug** pairs Chat with Code. **Build a website** pairs Chat with Browser.
+**Investigate services** shows workloads and logs in the current Docker or Kubernetes context.
+Choose a workload and run a query when ready. Use **Close split** to return to the resource list.
+Save the current split under a project-specific name, reapply it later, or remove it from the menu. The command palette lists the same layouts. Layouts restore visible tools and split direction/size while preserving current files, editor buffers, chats and browser history. A project can keep up to 20 named layouts.

@@ -127,6 +127,43 @@ private actor HandoffAgent: AgentSession {
         #expect(result.text.contains("Original task"))
     }
 
+    @Test func previewSelectionIsUsedForTheActualHandoffAndFileAttachments() async throws {
+        let agent = HandoffAgent()
+        let projectID = UUID()
+        let items = [TranscriptItem(id: "older", content: .user(text: "OUTSIDE_VISIBLE_BUDGET", images: []))] +
+            (0..<4).map { index in
+                TranscriptItem(id: "reply-\(index)", content: .assistant(text: "VISIBLE_\(index) " + String(repeating: "A", count: 11_990)))
+            }
+        let controller = SessionController(meta: SessionMeta(projectID: projectID, agent: .claude,
+            agentTask: AgentTask(prompt: "ORIGINAL_TASK_TEXT")), items: items) { _ in agent }
+        #expect(controller.switchAgent(to: .codex))
+        let entries = controller.handoffEntries
+        #expect(entries.contains { $0.id == .message("reply-3") })
+        #expect(!entries.contains { $0.id == .message("older") })
+        controller.includeHandoffEntry(.message("reply-3"), included: false)
+        controller.includeHandoffEntry(.originalTask, included: false)
+        var excluded = MessageContextFile(projectID: projectID, project: "Studio", rootPath: "/fixture",
+                                          path: "skip.md", text: "EXCLUDED_FILE_CONTENT", truncated: false)
+        excluded.included = false
+        let included = MessageContextFile(projectID: projectID, project: "Studio", rootPath: "/fixture",
+                                          path: "keep.md", note: "TEST_PIN_NOTE", text: "INCLUDED_FILE_CONTENT", truncated: false)
+        controller.draftFiles = [included, excluded]
+        let metadata = try JSONDecoder().decode(SessionMeta.self, from: JSONEncoder().encode(controller.meta))
+        #expect(metadata.draft?.files == [included, excluded])
+        #expect(metadata.excludedHandoffEntries == [.originalTask, .message("reply-3")])
+
+        controller.send(UserInput(text: "Continue with the selected context.", contextFiles: controller.draftFiles))
+        try await waitUntil { await agent.inputs.count == 1 && !controller.isBusy }
+        let sent = try #require(await agent.inputs.first?.text)
+        #expect(sent.contains("INCLUDED_FILE_CONTENT") && sent.contains("TEST_PIN_NOTE"))
+        #expect(sent.contains("VISIBLE_2") && sent.hasSuffix("Continue with the selected context."))
+        #expect(!sent.contains("EXCLUDED_FILE_CONTENT") && !sent.contains("OUTSIDE_VISIBLE_BUDGET"))
+        #expect(!sent.contains("ORIGINAL_TASK_TEXT") && !sent.contains("VISIBLE_3"))
+        #expect(controller.meta.excludedHandoffEntries == nil)
+        #expect(controller.items.last?.fileReferences == ["Studio / keep.md"])
+        await controller.shutdown()
+    }
+
     @Test func reportedCostsAccumulateAcrossFreshProviderHarnesses() {
         let controller = SessionController(meta: SessionMeta(projectID: UUID(), agent: .claude, totalCostUSD: 3.5)) { _ in IdleAgent() }
         #expect(controller.switchAgent(to: .codex))

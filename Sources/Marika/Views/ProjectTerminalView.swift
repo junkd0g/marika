@@ -9,6 +9,7 @@ import SwiftUI
         let id = UUID()
         let directory: URL
         let name: String
+        let executable: String
         let view: LocalProcessTerminalView
     }
     var shells: [Shell] = []
@@ -20,7 +21,7 @@ import SwiftUI
         var env = environment
         env["TERM"] = "xterm-256color"
         view.startProcess(executable: "/bin/zsh", args: ["-l"], environment: env.map { $0.key + "=" + $0.value }, currentDirectory: directory.path)
-        let shell = Shell(directory: directory, name: name, view: view)
+        let shell = Shell(directory: directory, name: name, executable: "zsh", view: view)
         shells.append(shell)
         selected = shell.id
     }
@@ -33,7 +34,7 @@ import SwiftUI
         env["TERM"] = "xterm-256color"
         view.startProcess(executable: invocation.executable.path, args: invocation.arguments,
                           environment: env.map { $0.key + "=" + $0.value }, currentDirectory: invocation.directory.path)
-        let shell = Shell(directory: invocation.directory, name: command.title, view: view)
+        let shell = Shell(directory: invocation.directory, name: command.title, executable: invocation.executable.lastPathComponent, view: view)
         shells.append(shell)
         selected = shell.id
     }
@@ -42,7 +43,7 @@ import SwiftUI
         view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         var env = environment; env["TERM"] = "xterm-256color"
         view.startProcess(executable: "/usr/bin/ssh", args: arguments, environment: env.map { $0.key + "=" + $0.value }, currentDirectory: directory.path)
-        let shell = Shell(directory: directory, name: name, view: view)
+        let shell = Shell(directory: directory, name: name, executable: "ssh", view: view)
         shells.append(shell); selected = shell.id
     }
     func close(_ id: UUID) {
@@ -102,22 +103,27 @@ struct ProjectTerminalView: View {
                             }
                         }
                     }
-                } label: { Image(systemName: "plus") }.menuStyle(.borderlessButton).fixedSize().help("New shell")
+                } label: { Label("New shell", systemImage: "plus") }.menuStyle(.borderlessButton).fixedSize().workspaceControl(height: 30)
                 Button("Send output to chat") {
                     guard let text = terminal?.output(), !text.isEmpty, let session = model.selectedSession.flatMap({ model.controllers[$0.id] }) else { return }
                     session.draft += (session.draft.isEmpty ? "" : "\n\n") + "Terminal output\n```\n" + text + "\n```"
                     model.switchPanel(.conversation)
                     model.setSplit(.terminal)
                     model.openAgentChat(session.id)
-                }.disabled(terminal?.current == nil)
+                }.buttonStyle(WorkspaceButtonStyle(compact: true)).disabled(terminal?.current == nil || model.selectedSession == nil).help("Add output to the chat draft")
             }.controlSize(.small).padding(10)
             Divider()
             if let shell = terminal?.current {
                 TerminalHost(view: shell.view, isActive: isVisible, directory: shell.directory, roots: project.repositoryURLs) { link, root, path in
                     model.openLocation(path: path, line: link.line, column: link.column, root: root)
-                }.id(shell.id)
+                }.id(shell.id).padding(6).background(Color.black, in: RoundedRectangle(cornerRadius: 9)).padding(10)
+                HStack(spacing: 10) {
+                    Label(shell.executable, systemImage: "terminal").foregroundStyle(Theme.action)
+                    Text(shell.directory.path).lineLimit(1).truncationMode(.middle).help("Starting directory")
+                    Spacer()
+                }.font(.caption.monospaced()).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 10)
             } else {
-                ContentUnavailableView("Open a shell", systemImage: "terminal", description: Text("Use + to open a project or agent worktree shell."))
+                ContentUnavailableView("Open a shell", systemImage: "terminal", description: Text("Use New shell to open a project or agent worktree shell."))
             }
         }.task { model.ensureTerminal(for: project) }
     }

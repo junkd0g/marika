@@ -7,7 +7,10 @@ struct SpaceTicketsView: View {
     @State private var query = ""
     @State private var archived = false
     @State private var priority: SpaceTicket.Priority?
-    @State private var projectID: UUID?
+    private var projectID: UUID? {
+        get { model.ticketFilterID }
+        nonmutating set { model.ticketFilterID = newValue }
+    }
     @State private var listLayout = false
     @State private var showsAICreation = false
     @State private var creationChatID: UUID?
@@ -81,7 +84,7 @@ struct SpaceTicketsView: View {
             .frame(width: 154)
     }
     private var projectFilter: some View {
-        WorkspaceSelect(title: "Project", selection: $projectID,
+        WorkspaceSelect(title: "Project", selection: Binding(get: { projectID }, set: { projectID = $0 }),
             options: [Optional<UUID>.none] + model.workspace.projects(in: spaceID).map { Optional($0.id) },
             label: { $0.flatMap(model.project(id:))?.name ?? "All projects" }, symbol: "folder", height: 36)
             .frame(width: 170)
@@ -96,7 +99,7 @@ struct SpaceTicketsView: View {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(SpaceTicket.Status.allCases, id: \.self) { status in
-                        column(status).frame(width: max(225, (geometry.size.width - 82) / 4), height: max(250, geometry.size.height - 40))
+                        column(status).frame(width: max(198, (geometry.size.width - 82) / 4), height: max(250, geometry.size.height - 40))
                     }
                 }.padding(20)
             }
@@ -116,10 +119,9 @@ struct SpaceTicketsView: View {
                 LazyVStack(spacing: 10) {
                     ForEach(items) { ticket in card(ticket) }
                     if items.isEmpty { Text(query.isEmpty ? "No tickets" : "No matching tickets").font(.system(size: 11)).foregroundStyle(.tertiary).padding(.vertical, 25) }
-                }.padding(.horizontal, 9).padding(.bottom, 12)
+                }.padding(.horizontal, 2).padding(.bottom, 12)
             }
-        }.background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.hairline.opacity(0.6)) }
+        }
             .background(SpaceContentMarker(name: "space-ticket-column-" + status.rawValue))
     }
     private func card(_ ticket: SpaceTicket) -> some View {
@@ -128,11 +130,11 @@ struct SpaceTicketsView: View {
                 HStack {
                     Label(ticket.key, systemImage: ticket.kind.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                     Spacer(minLength: 2)
-                    Image(systemName: ticket.priority.symbol).foregroundStyle(ticket.priority.tint).help(ticket.priority.rawValue + " priority").padding(.trailing, 22)
+                    Text(ticket.priority.rawValue).font(.caption.weight(.medium)).foregroundStyle(Theme.ink).padding(.horizontal, 7).padding(.vertical, 3).background(ticket.priority.tint.opacity(0.14), in: Capsule()).padding(.trailing, 20)
                 }
                 Text(ticket.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(4).multilineTextAlignment(.leading)
                 if !ticket.body.isEmpty { Text(String(ticket.body.split(whereSeparator: \.isNewline).first ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "#*>- "))).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading) }
-                if let project = ticket.projectID.flatMap(model.project(id:)) {
+                if projectID == nil, let project = ticket.projectID.flatMap(model.project(id:)) {
                     Label(project.name, systemImage: "folder").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if !ticket.assignee.isEmpty { Label(ticket.assignee, systemImage: "person.crop.circle").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1) }
@@ -181,8 +183,9 @@ struct SpaceTicketsView: View {
         Button(ticket.archived ? "Restore Ticket" : "Archive Ticket") { model.updateSpaceTicket(ticket.id, in: spaceID) { $0.archived.toggle() } }
     }
     private func create(_ status: SpaceTicket.Status) {
-        archived = false; query = ""; priority = nil; projectID = nil
+        archived = false; query = ""; priority = nil
         editingID = model.addSpaceTicket(in: spaceID, status: status)
+        if let id = editingID, let projectID { model.updateSpaceTicket(id, in: spaceID) { $0.projectID = projectID } }
     }
 }
 
@@ -198,6 +201,10 @@ private struct SpaceTicketEditor: View {
     @State private var showsDeliverySettings = false
     @State private var runAfterConfiguration = false
     @State private var startingDelivery = false
+    @State private var choosingMode = false
+    @State private var showProperties = false
+    @State private var startMode: TicketStartMode = .interactive
+    @State private var interactiveSession: UUID?
     private enum Field: Hashable { case title, description, assignee }
     @FocusState private var focusedField: Field?
     private var ticket: SpaceTicket? { model.ticket(ticketID, in: spaceID) }
@@ -218,31 +225,13 @@ private struct SpaceTicketEditor: View {
                         Text(ticket.key).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if !ticket.archived, ticket.status != .done {
-                        if let project = deliveryProject {
-                            Button("Run delivery", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
-                                if project.ticketDeliveryDefaults == nil {
-                                    runAfterConfiguration = true
-                                    showsDeliverySettings = true
-                                } else { runDelivery() }
-                            }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
-                                .disabled(startingDelivery || model.ticketHasActiveWork(ticket) || ticket.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .background(SpaceContentMarker(name: "space-ticket-delivery"))
-                            Button {
-                                runAfterConfiguration = false
-                                showsDeliverySettings = true
-                            } label: { Image(systemName: "gearshape") }
-                                .buttonStyle(WorkspaceButtonStyle(kind: .quiet))
-                                .help("Delivery defaults")
-                                .accessibilityLabel("Delivery defaults")
-                        }
-                        Button("Start work", systemImage: "play.fill") {
-                            do { launchDraft = try model.ticketLaunchDraft(ticketID); launchError = nil }
-                            catch { launchError = error.localizedDescription; section = "Work" }
-                        }.buttonStyle(WorkspaceButtonStyle(kind: deliveryProject == nil ? .primary : .secondary))
-                            .disabled(ticket.projectID == nil || ticket.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.ticketHasActiveWork(ticket) || model.launchingTickets.contains(ticketID) || model.acceptingTickets.contains(ticketID))
-                            .help(ticket.projectID == nil ? "Choose a project in Properties to start work" : "Start an agent with this ticket and its linked notes")
-                            .background(SpaceContentMarker(name: "space-ticket-start-work"))
+                    if section == "Work" {
+                        Button("Properties", systemImage: "slider.horizontal.3") { showProperties.toggle() }
+                            .buttonStyle(WorkspaceButtonStyle(kind: .quiet))
+                            .popover(isPresented: $showProperties) { ScrollView { properties(ticket).padding() }.frame(width: 260, height: 460) }
+                    }
+                    if !ticket.archived, ticket.status != .done, section == "Details" || (!model.ticketHasActiveWork(ticket) && ticket.work?.last?.workflowRunID == nil) {
+                        startControl(ticket)
                     }
                     Button(ticket.archived ? "Restore" : "Archive", systemImage: ticket.archived ? "arrow.uturn.backward" : "archivebox") {
                         update { $0.archived.toggle() }; dismiss()
@@ -253,6 +242,7 @@ private struct SpaceTicketEditor: View {
                         .background(SpaceContentMarker(name: "space-ticket-done"))
                 }.padding(.horizontal, 24).padding(.vertical, 18)
                 Divider()
+                if choosingMode { modeChoices(ticket); Divider() }
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 22) {
                         WorkspaceFormField(title: "Title") {
@@ -262,10 +252,14 @@ private struct SpaceTicketEditor: View {
                                 .accessibilityLabel("Ticket title")
                                 .background(SpaceContentMarker(name: "space-ticket-title"))
                         }
-                        Picker("Ticket section", selection: $section) {
-                            Text("Details").tag("Details")
-                            Text("Work\(ticket.work?.isEmpty == false ? " (\(ticket.work!.count))" : "")").tag("Work")
-                        }.pickerStyle(.segmented).labelsHidden()
+                        HStack {
+                            WorkspaceTabPicker("Ticket section", selection: $section, options: ["Details", "Work"], fillsWidth: false)
+                            Spacer()
+                            if section == "Work" {
+                                Text([ticket.projectID.flatMap(model.project(id:))?.name, ticket.priority.rawValue + " priority", ticket.status.rawValue].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
                             .background(SpaceContentMarker(name: "space-ticket-sections"))
                         if let launchError { Text(launchError).font(.caption).foregroundStyle(Theme.attention) }
                         if section == "Details" {
@@ -289,9 +283,11 @@ private struct SpaceTicketEditor: View {
                             if section == "Details" { Text("Markdown supported") }
                         }.font(.system(size: 10)).foregroundStyle(.tertiary)
                     }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    if section == "Details" {
                     Divider()
                     ScrollView { properties(ticket).padding(20) }.frame(width: 226, alignment: .topLeading)
                         .frame(maxHeight: .infinity, alignment: .top).background(Theme.panel)
+                    }
                 }.disabled(model.acceptingTickets.contains(ticketID))
             }.frame(width: 780, height: 650).background(Theme.canvas)
                 .onAppear {
@@ -300,9 +296,19 @@ private struct SpaceTicketEditor: View {
                         section = "Work"
                     }
                 }
-                .sheet(item: $launchDraft) { draft in
+                .sheet(item: $launchDraft, onDismiss: {
+                    if let id = interactiveSession {
+                        interactiveSession = nil
+                        navigate { model.openAgentChat(id) }
+                    }
+                }) { draft in
                     if let project = model.project(id: draft.projectID) {
-                        LaunchAgentView(project: project, initialPrompt: draft.prompt, initialName: draft.name, ticketLaunch: draft) { _ in section = "Work" }
+                        LaunchAgentView(project: project, initialPrompt: draft.prompt, initialName: draft.name, ticketLaunch: draft,
+                                        ticketMode: startMode) { controller in
+                            model.updateProject(project.id) { $0.ticketStartMode = startMode }
+                            section = "Work"
+                            if startMode == .interactive { interactiveSession = controller.id }
+                        }
                             .environment(model)
                     }
                 }
@@ -310,16 +316,104 @@ private struct SpaceTicketEditor: View {
                     if let project = deliveryProject {
                         TicketDeliverySettingsView(projectID: project.id, start: runAfterConfiguration ? {
                             try await startDelivery()
-                        } : nil, draft: project.ticketDeliveryDefaults ?? newDeliveryDefaults())
+                        } : nil, draft: project.ticketDeliveryDefaults ?? model.newDeliveryDefaults())
                     }
                 }
                 .background(SpaceContentMarker(name: "space-ticket-editor"))
         }
     }
 
+    private func startControl(_ ticket: SpaceTicket) -> some View {
+        let project = ticket.projectID.flatMap(model.project(id:))
+        let saved = project?.ticketStartMode ?? (deliveryProject?.ticketDeliveryDefaults != nil ? .factory : nil)
+        let preferred: TicketStartMode? = saved == .factory && deliveryProject == nil ? nil : saved
+        let active = model.ticketHasActiveWork(ticket)
+        let disabled = startingDelivery || project == nil || ticket.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            model.launchingTickets.contains(ticketID) || model.acceptingTickets.contains(ticketID)
+        return HStack(spacing: 3) {
+            if active {
+                Button("View progress", systemImage: "waveform.path.ecg") { section = "Work" }
+                    .buttonStyle(WorkspaceButtonStyle(kind: .quiet))
+            } else {
+                Button(preferred?.rawValue ?? "Start work", systemImage: "play.fill") {
+                    if let preferred { start(preferred) }
+                    else { choosingMode.toggle() }
+                }
+                .buttonStyle(WorkspaceButtonStyle(kind: section == "Work" && ticket.work?.last?.result != nil ? .secondary : .primary))
+                .disabled(disabled)
+                .help(project == nil ? "Choose a project in Properties first." : preferred?.detail ?? "Choose how to work on this ticket.")
+                .background(SpaceContentMarker(name: preferred == .factory ? "space-ticket-delivery" : "space-ticket-start-work"))
+                if preferred != nil {
+                    Button { choosingMode.toggle() } label: {
+                        Image(systemName: "chevron.down").frame(width: 24, height: 28).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Change how work starts").disabled(disabled)
+                        .background(SpaceContentMarker(name: "ticket-mode-switch"))
+                }
+            }
+        }
+    }
+
+    private func modeChoices(_ ticket: SpaceTicket) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("How should Marika work on this ticket?").font(.headline)
+                Spacer()
+                if deliveryProject != nil {
+                    Button("Factory settings") {
+                        choosingMode = false
+                        runAfterConfiguration = false
+                        showsDeliverySettings = true
+                    }.buttonStyle(.link)
+                }
+                if let project = deliveryProject {
+                    Button("Custom workflow…") {
+                        navigate {
+                            model.workflowTicketSelection = ticket.id
+                            model.openProject(project, tab: .workflows)
+                        }
+                    }.buttonStyle(.link)
+                }
+                Button("Cancel") { choosingMode = false }.buttonStyle(.link)
+            }
+            ForEach(TicketStartMode.allCases, id: \.self) { mode in
+                let unavailable = mode == .factory && deliveryProject == nil
+                Button { start(mode) } label: {
+                    HStack {
+                        Text(mode.rawValue).fontWeight(.medium).frame(width: 144, alignment: .leading)
+                        Text(unavailable ? "Requires a local Git project." : mode.detail).foregroundStyle(.secondary)
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                    }.contentShape(Rectangle()).padding(.vertical, 3)
+                }.buttonStyle(.plain)
+                    .disabled(unavailable || model.ticketHasActiveWork(ticket) || ticket.projectID == nil)
+                    .background(SpaceContentMarker(name: "ticket-mode-" + mode.rawValue))
+            }
+            Text("After launch, this becomes the project's default. Change it anytime with the arrow next to the action.")
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(.horizontal, 24).padding(.vertical, 14).background(Theme.panel)
+    }
+
+    private func start(_ mode: TicketStartMode) {
+        choosingMode = false
+        startMode = mode
+        launchError = nil
+        if mode == .factory {
+            guard let project = deliveryProject else { return }
+            if project.ticketDeliveryDefaults == nil {
+                runAfterConfiguration = true
+                showsDeliverySettings = true
+            } else { runDelivery() }
+        } else {
+            do { launchDraft = try model.ticketLaunchDraft(ticketID) }
+            catch { launchError = error.localizedDescription; section = "Work" }
+        }
+    }
+
     @MainActor private func startDelivery() async throws {
         section = "Work"
+        let projectID = ticket?.projectID
         _ = try await model.startTicketDelivery(ticketID)
+        if let projectID { model.updateProject(projectID) { $0.ticketStartMode = .factory } }
         launchError = nil
     }
 
@@ -329,17 +423,6 @@ private struct SpaceTicketEditor: View {
             defer { startingDelivery = false }
             do { try await startDelivery() } catch { launchError = error.localizedDescription }
         }
-    }
-
-    private func newDeliveryDefaults() -> TicketDeliveryDefaults {
-        var defaults = TicketDeliveryDefaults()
-        let provider = model.workspace.preferences.defaultAgent
-        let modelID = model.workspace.preferences.resolvedModel(for: provider, workflow: .chat)
-            ?? model.capabilities[provider]?.models.first(where: { $0.id != "default" })?.id ?? ""
-        let agent = TicketDeliveryAgent(provider: provider, model: modelID)
-        defaults.scoper = agent; defaults.implementer = agent
-        defaults.reviewers = [agent]; defaults.testers = [agent]
-        return defaults
     }
 
     private func descriptionEditor(_ ticket: SpaceTicket) -> some View {

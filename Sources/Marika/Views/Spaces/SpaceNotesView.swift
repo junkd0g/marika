@@ -23,7 +23,7 @@ struct SpaceNotesView: View {
     var body: some View {
         VStack(spacing: 0) {
             SpaceContentHeader(title: "Notes", space: space) {
-                Button { archived.toggle() } label: { Label("Archive", systemImage: archived ? "archivebox.fill" : "archivebox") }
+                Button { archived.toggle() } label: { Label(archived ? "All notes" : "Archived notes", systemImage: archived ? "archivebox.fill" : "archivebox") }
                     .buttonStyle(WorkspaceButtonStyle(kind: .quiet))
                     .background(archived ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
                     .background(SpaceContentMarker(name: "space-note-show-archive"))
@@ -111,33 +111,26 @@ private struct SpaceNoteEditor: View {
         if let note {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    Menu {
-                        ForEach(SpaceNoteBlock.Kind.allCases, id: \.self) { kind in Button(kind.rawValue) { addBlock(kind) } }
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "plus")
-                            if textSelection == nil {
-                                Text("Add Block").fontWeight(.medium)
-                                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
-                            }
-                        }
-                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: textSelection == nil ? 102 : 32).accessibilityLabel("Add Block")
-                        .workspaceControl(height: 30).disabled(note.archived)
-                        .background(SpaceContentMarker(name: "space-note-add-block"))
+                    if !note.archived {
+                        Label("Autosave on", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                    }
                     if let textSelection, !note.archived {
                         Button("Create ticket", systemImage: "rectangle.3.group") { prepareTicket(textSelection.blockID, selection: textSelection) }
                             .buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true)).help("Create a ticket from the selected text")
                             .background(SpaceContentMarker(name: "note-selection-create-ticket"))
                     }
                     Spacer()
-                    Button { update { $0.pinned.toggle() } } label: { Image(systemName: note.pinned ? "pin.fill" : "pin") }
-                        .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
-                        .help(note.pinned ? "Unpin note" : "Pin note").accessibilityLabel(note.pinned ? "Unpin note" : "Pin note")
-                    Button("Copy Markdown", systemImage: "doc.on.doc") {
-                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(note.markdown, forType: .string)
+                    Menu {
+                        Button(note.pinned ? "Unpin note" : "Pin note", systemImage: "pin") { update { $0.pinned.toggle() } }
+                        Button("Copy Markdown", systemImage: "doc.on.doc") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(note.markdown, forType: .string)
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Note actions")
+                    Button(note.archived ? "Restore" : "Archive", systemImage: note.archived ? "arrow.uturn.backward" : "archivebox") {
+                        update { $0.archived.toggle() }
                     }.buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
-                        .labelStyle(.iconOnly).accessibilityLabel("Copy Markdown").help("Copy note as Markdown")
-                    Button(note.archived ? "Restore" : "Archive") { update { $0.archived.toggle() } }.buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
                         .background(SpaceContentMarker(name: "space-note-archive"))
                 }.padding(.horizontal, 20).frame(height: 52)
                 Divider()
@@ -150,15 +143,26 @@ private struct SpaceNoteEditor: View {
                         if note.archived { Label("Archived note · Restore to continue editing", systemImage: "archivebox").foregroundStyle(.secondary) }
                         ForEach(note.blocks) { block in
                             blockRow(block).disabled(note.archived)
+                            if !note.archived, block.kind == .text, block.text == "/", focusedBlock == block.id {
+                                HStack {
+                                    ForEach(SpaceNoteBlock.Kind.allCases, id: \.self) { kind in
+                                        Button(kind.rawValue) {
+                                            editBlock(block.id) { $0.kind = kind; $0.text = "" }
+                                            focusedBlock = block.id
+                                        }.buttonStyle(WorkspaceButtonStyle(compact: true))
+                                    }
+                                }
+                            }
                         }
                         if !note.archived {
-                            Button { addBlock(.text) } label: { Label("Add a block", systemImage: "plus") }
-                                .buttonStyle(.plain).foregroundStyle(.tertiary).padding(.top, 4)
+                            Menu("Add block", systemImage: "plus") {
+                                ForEach(SpaceNoteBlock.Kind.allCases, id: \.self) { kind in Button(kind.rawValue) { addBlock(kind) } }
+                            }.menuStyle(.borderlessButton).fixedSize()
+                                .background(SpaceContentMarker(name: "space-note-add-block"))
+                            Text("Type / in an empty paragraph to choose a block.").font(.caption).foregroundStyle(.secondary)
                         }
                         if let ticketError { Text(ticketError).font(.caption).foregroundStyle(Theme.attention) }
                         linkedTickets
-                        Text("Changes save automatically · Return adds a block · Shift-Return adds a new line")
-                            .font(.system(size: 10)).foregroundStyle(.tertiary).padding(.top, 20)
                     }.padding(30).frame(maxWidth: 800, alignment: .leading).frame(maxWidth: .infinity)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)

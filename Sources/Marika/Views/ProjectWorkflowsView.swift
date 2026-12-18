@@ -5,7 +5,8 @@ struct ProjectWorkflowsView: View {
     @Environment(AppModel.self) private var model
     let project: Project
     @State private var editing: AutomationWorkflow?
-    @State private var input = ""
+    @State private var inputs: [UUID: String] = [:]
+    @State private var expanded: UUID?
     @State private var error: String?
     @State private var webhookPort = 8742
     @State private var boardDrafts: [UUID: String] = [:]
@@ -13,6 +14,15 @@ struct ProjectWorkflowsView: View {
     private var runs: [WorkflowRun] { (model.project(id: project.id)?.workflowRuns ?? []).reversed() }
     private var tickets: [SpaceTicket] {
         model.workspace.spaces.flatMap(\.tickets).filter { $0.projectID == project.id && !$0.archived }
+    }
+
+    private var ticketPicker: some View {
+        Picker("Ticket", selection: Bindable(model).workflowTicketSelection) {
+            Text("No linked ticket").tag(nil as UUID?)
+            ForEach(tickets) { ticket in
+                Text(ticket.key + " · " + ticket.displayTitle).tag(Optional(ticket.id))
+            }
+        }
     }
 
     var body: some View {
@@ -24,44 +34,59 @@ struct ProjectWorkflowsView: View {
                         Text("Verify goals and coordinate agents in isolated worktrees.").foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("New goal") { editing = .verifiedGoal }
-                    Button("New agent team") { editing = .agentTeam }
-                    Menu("Workflow packs") {
+                    Menu("Templates") {
+                        Button("New goal") { editing = .verifiedGoal }
+                        Button("New agent team") { editing = .agentTeam }
+                        Divider()
                         ForEach(WorkflowPack.allCases) { pack in
                             Button(pack.rawValue) { editing = pack.makeWorkflow() }
                         }
-                    }
-                    Button("New workflow") { editing = .triage }
+                    }.menuStyle(.borderlessButton).fixedSize()
+                    Button("New workflow", systemImage: "plus") { editing = .triage }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
                         #if DEBUG
                         .background(DebugViewMarker(name: "workflow-new"))
                         #endif
                 }
                 if let error { Text(error).foregroundStyle(Theme.attention).textSelection(.enabled) }
-                if !tickets.isEmpty {
-                    Picker("Ticket for the next run", selection: Bindable(model).workflowTicketSelection) {
-                        Text("No linked ticket").tag(nil as UUID?)
-                        ForEach(tickets) { Text($0.key + " · " + $0.displayTitle).tag(Optional($0.id)) }
-                    }
-                }
-                TextField("Input for the next run (optional)", text: $input).textFieldStyle(.workspace)
                 if definitions.isEmpty {
-                    ContentUnavailableView("Build a workflow", systemImage: "arrow.triangle.branch", description: Text("Start with triage, fix and review, or create your own sequence. Completed steps are saved so you can continue after a restart."))
+                    ContentUnavailableView {
+                        Label("Set up your first team", systemImage: "person.3")
+                    } description: {
+                        Text("Customise a sample workflow before running it. For automatic review and QA, open a ticket and choose Software Factory.")
+                    } actions: {
+                        Button("Use the agent team template") { editing = .agentTeam }
+                        Button("Open tickets") { model.showTickets(for: project) }
+                    }
                 }
                 ForEach(definitions) { definition in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text(definition.name).font(.headline)
                             Spacer()
-                            Button("Edit") { editing = definition }
-                            Button("Run") { perform {
-                                _ = try await model.startWorkflow(definition.id, projectID: project.id, input: input,
-                                                                 ticketID: model.workflowTicketSelection)
-                            } }
-                                .disabled(runs.contains { $0.workflowID == definition.id && $0.active })
+                            Button("Edit") { editing = definition }.buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
+                            Button(expanded == definition.id ? "Close" : "Configure", systemImage: expanded == definition.id ? "chevron.up" : "chevron.down") {
+                                expanded = expanded == definition.id ? nil : definition.id
+                            }.buttonStyle(WorkspaceButtonStyle(compact: true))
                         }
                         let separator = definition.steps.contains { $0.dependencies != nil } ? " · " : " → "
                         Text(definition.steps.map(\.name).joined(separator: separator)).foregroundStyle(.secondary)
                         if let goal = definition.goal { Text(goal.objective).font(.callout).foregroundStyle(.secondary) }
+                        if expanded == definition.id {
+                            Divider()
+                            if !tickets.isEmpty {
+                                ticketPicker
+                            }
+                            TextField("Run input (optional)", text: Binding(get: { inputs[definition.id] ?? "" }, set: { inputs[definition.id] = $0 })).textFieldStyle(.workspace)
+                            HStack {
+                                Spacer()
+                                Button("Run workflow", systemImage: "play.fill") {
+                                    let input = inputs[definition.id] ?? ""
+                                    let ticket = tickets.first { $0.id == model.workflowTicketSelection }?.id
+                                    perform { _ = try await model.startWorkflow(definition.id, projectID: project.id, input: input, ticketID: ticket) }
+                                }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
+                                    .disabled(runs.contains { $0.workflowID == definition.id && $0.active })
+                            }
+                        }
                         if definition.scheduleEnabled { Text("Schedule: \(definition.cron ?? "") · \(definition.timeZoneID)").font(.caption) }
                         if definition.webhookEnabled {
                             HStack {
@@ -69,7 +94,7 @@ struct ProjectWorkflowsView: View {
                                 Button("Copy webhook request") { model.copyWorkflowWebhook(projectID: project.id, workflowID: definition.id) }.disabled(model.workflowEndpoint == nil)
                             }
                         }
-                    }.padding(16).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    }.workspaceCard(padding: 16)
                 }
                 if let error = model.workflowServerError { Text("Webhook: " + error).font(.caption).foregroundStyle(Theme.attention) }
                 if definitions.contains(where: \.webhookEnabled) {
@@ -86,6 +111,7 @@ struct ProjectWorkflowsView: View {
                 if !runs.isEmpty { Text("Run history").font(.headline) }
                 ForEach(runs) { run in
                     DisclosureGroup {
+                        if run.active { WorkTiming(start: run.createdAt, last: run.updatedAt) }
                         if let failure = run.error { Text(failure).foregroundStyle(Theme.attention).textSelection(.enabled) }
                         if let ticketID = run.ticketID, let ticket = tickets.first(where: { $0.id == ticketID }) {
                             Button("Open \(ticket.key)") { model.openTicket(ticketID) }.buttonStyle(.link)

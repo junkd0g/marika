@@ -12,11 +12,37 @@ extension AppModel {
             }
             let name = request["name"]?.string ?? ""
             let args = request["arguments"] ?? [:]
+            if caller.agentTask?.codeReviewRunID != nil || name == "project_get_code_review" || name == "project_publish_code_review" {
+                guard ["project_get_code_review", "project_publish_code_review"].contains(name),
+                      let id = caller.agentTask?.codeReviewRunID,
+                      let run = project.codeReviewRuns?.first(where: { $0.id == id }),
+                      run.assignments.contains(where: { $0.id == callerID && $0.reviewer.provider == caller.agent }) else {
+                    throw AgentError.launchFailed("This tool is unavailable in this chat.")
+                }
+                if name == "project_publish_code_review" {
+                    let report = try await publishCodeReviewReport(args["report"] ?? [:], runID: id,
+                                                                   reviewerID: callerID, projectID: projectID)
+                    return BrowserTools.text("Saved \(report.findings.count) findings to Code Review → Review runs → View results.")
+                }
+                guard let page = args["page"]?.int, (1...run.pages).contains(page) else {
+                    throw AgentError.launchFailed("Choose a page between 1 and \(run.pages).")
+                }
+                let snapshot = try await store.loadCodeReviewSnapshot(id, projectID: projectID)
+                guard snapshot.pages.indices.contains(page - 1) else { throw AgentError.launchFailed("This snapshot page is unavailable.") }
+                return try toolResult(["target": .string(run.target), "files": .int(Int64(run.files)),
+                                       "page": .int(Int64(page)), "pages": .int(Int64(run.pages)), "patch": .string(snapshot.pages[page - 1])])
+            }
             if let runID = caller.agentTask?.automationRunID, workflowRun(runID, projectID: projectID)?.delivery != nil,
                !["workflow_read_board", "workflow_post_update", "project_get_design", "project_get_qa", "project_publish_artifact"].contains(name) {
                 throw TicketWorkError("Delivery chats use the team board, linked context, and evidence tools.")
             }
             switch name {
+            case "project_get_code_review_setup":
+                return try await toolResult(codeReviewSetup(for: project))
+            case "project_propose_code_review":
+                let draft = try await proposeCodeReview(args["draft"] ?? [:], callerID: callerID, project: project)
+                return try toolResult(["id": .string(draft.id.uuidString), "title": .string(draft.title),
+                                       "message": "Saved an editable setup in Code Review → Agent drafts. Open it to approve the rules and start the review."])
             case "workflow_read_board", "workflow_post_update":
                 guard let runID = caller.agentTask?.automationRunID, let run = workflowRun(runID, projectID: projectID),
                       run.steps.contains(where: { $0.sessionID == caller.id }) else {

@@ -101,6 +101,15 @@ public actor AgentWorktrees {
         return try await snapshot(workspace, project: project)
     }
 
+    public func codeReviewPatch(_ workspace: AgentWorkspace) async throws -> String {
+        guard workspace.status != .discarded else { throw AgentWorktreeError(message: "This worktree was discarded.") }
+        let lock = try reviewLock(workspace)
+        defer { flock(lock, LOCK_UN); close(lock) }
+        let root = try validate(workspace)
+        let base = try await reviewBase(workspace, at: root)
+        return try await RepositoryActions(root: root, environment: environment).codeReviewWorkingPatch(base: base)
+    }
+
     /// Assemble independently edited candidates in the team's disposable worktree.
     public func combine(_ workers: [AgentWorkspace], into team: AgentWorkspace) async throws -> [String] {
         let root = try validate(team)

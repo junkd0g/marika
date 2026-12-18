@@ -25,6 +25,50 @@ private struct APIPlaygroundView: View {
     @Bindable var workspace: APIWorkspace
     @State private var showEnvironment = false
     @State private var showsNewRequest = false
+    @State private var quickMethod = "GET"
+    @State private var quickURL = ""
+    @State private var quickError: String?
+    @State private var choosingFile = false
+    @State private var routes: [APIEndpoint] = []
+    @State private var importFailure: String?
+    @State private var reviewingImport = false
+
+    private var emptyRequests: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Start a request").font(.title2.bold())
+                HStack {
+                    WorkspaceSelect(title: "HTTP method", selection: $quickMethod, options: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], label: { $0 }).frame(width: 104)
+                    TextField("Enter an HTTP or HTTPS URL", text: $quickURL).textFieldStyle(.workspace).onSubmit(createQuickRequest)
+                    Button("Review request", action: createQuickRequest).buttonStyle(WorkspaceButtonStyle(kind: .primary)).disabled(quickURL.isEmpty)
+                }
+                if let quickError { Text(quickError).foregroundStyle(Theme.attention) }
+                Text("Review headers and parameters before sending.").foregroundStyle(.secondary)
+                Divider()
+                Text("Create a collection").font(.headline)
+                HStack {
+                    WorkspaceGlyph(name: "doc.text")
+                    Text("Import routes from local OpenAPI 3 JSON.")
+                    Spacer()
+                    Button("Choose file…") { choosingFile = true }
+                }.workspaceCard()
+                HStack {
+                    WorkspaceGlyph(name: "sparkles")
+                    Text("Ask an agent to find endpoints in this project.")
+                    Spacer()
+                    Button("Generate with AI") { generate() }.disabled(generating)
+                }.workspaceCard()
+            }.buttonStyle(WorkspaceButtonStyle()).padding(26).frame(maxWidth: 820)
+        }.frame(maxWidth: .infinity)
+    }
+
+    private func createQuickRequest() {
+        do {
+            let endpoint = try APIEndpoint.requestDraft(method: quickMethod, address: quickURL)
+            try workspace.add(endpoint, to: project, model: model)
+            quickURL = ""; quickError = nil
+        } catch { quickError = error.localizedDescription }
+    }
 
     private var entries: [APIRequestItem] {
         project.apiRequests.map {
@@ -51,14 +95,7 @@ private struct APIPlaygroundView: View {
                 environment
                 Divider()
                 if entries.isEmpty {
-                    ContentUnavailableView {
-                        Label("Explore your project's API", systemImage: "network")
-                    } description: {
-                        Text("Create a request or generate a collection from your project.")
-                    } actions: {
-                        Button("Generate collection", systemImage: "sparkles") { generate() }
-                            .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).disabled(generating)
-                    }
+                    emptyRequests
                 } else if geometry.size.width >= 760 {
                     HStack(spacing: 0) {
                         requestList.frame(width: min(340, max(230, geometry.size.width * 0.2)))
@@ -75,6 +112,28 @@ private struct APIPlaygroundView: View {
             }
         }
         .background(Theme.canvas)
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json]) { result in
+            do {
+                let url = try result.get()
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                routes = try OpenAPIRoutes.read(handle.read(upToCount: 8 * 1024 * 1024 + 1) ?? Data())
+                reviewingImport = true
+            } catch { importFailure = error.localizedDescription }
+        }
+        .alert("Couldn’t import routes", isPresented: Binding(get: { importFailure != nil }, set: { if !$0 { importFailure = nil } })) {
+            Button("OK") { importFailure = nil }
+        } message: { Text(importFailure ?? "") }
+        .sheet(isPresented: $reviewingImport) {
+            OpenAPIImportView(routes: routes) { selected in
+                guard let first = selected.first else { return }
+                model.updateProject(project.id) { $0.manualAPIRequests = ($0.manualAPIRequests ?? []) + selected }
+                workspace.filter = ""
+                workspace.select(first, project: project)
+            }
+        }
         .sheet(isPresented: $showsNewRequest) {
             APINewRequestView { try workspace.add($0, to: project, model: model) }
         }
@@ -102,6 +161,9 @@ private struct APIPlaygroundView: View {
                     .help("Open collection agent")
             }
             if !entries.isEmpty {
+                Button { choosingFile = true } label: { Image(systemName: "square.and.arrow.down") }
+                    .help("Import OpenAPI JSON").accessibilityLabel("Import OpenAPI JSON")
+                    .buttonStyle(WorkspaceButtonStyle(compact: true))
                 if compact {
                     Button(collectionTitle, systemImage: "arrow.clockwise") { generate() }
                         .labelStyle(.iconOnly).buttonStyle(WorkspaceButtonStyle(compact: true))

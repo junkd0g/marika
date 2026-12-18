@@ -11,6 +11,8 @@ struct ProjectPipelinesView: View {
     @State private var error: String?
     @State private var refresh = 0
     @State private var loading = true
+    @State private var starter = "Swift"
+    @State private var previewing = false
     @State private var asking = false
     @State private var compactWorkflowExpanded = false
     private var runner: ProjectPipelineRunner? { model.projectRuntimeTools[project.id]?.pipeline }
@@ -28,7 +30,9 @@ struct ProjectPipelinesView: View {
                             .font(.callout).foregroundStyle(.red).textSelection(.enabled).workspaceCard(padding: 12)
                     }
                     let outputHeight = min(440, max(255, geometry.size.height - 220))
-                    if geometry.size.width >= 800 {
+                    if jobs.isEmpty && !loading && history.isEmpty && runner?.active == nil {
+                        setup
+                    } else if geometry.size.width >= 800 {
                         HStack(alignment: .top, spacing: 18) {
                             controls.frame(width: 270)
                             selectedRunView(outputHeight: outputHeight)
@@ -54,6 +58,68 @@ struct ProjectPipelinesView: View {
                 error = nil
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    private var workflowFolder: URL { project.url.appendingPathComponent(".github/workflows", isDirectory: true) }
+    private var starterFile: URL { workflowFolder.appendingPathComponent("marika-\(starter.lowercased()).yml") }
+    private var yaml: String {
+        let steps = starter == "Swift" ? "swift test" : "npm ci && npm test"
+        return """
+        name: \(starter) tests
+        on: workflow_dispatch
+        permissions:
+          contents: read
+        jobs:
+          test:
+            runs-on: ubuntu-latest
+            steps:
+              - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              - run: \(steps)
+
+        """
+    }
+
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Set up a workflow").font(.title3.bold())
+            Text("Marika looks for GitHub Actions YAML files in this folder.").foregroundStyle(.secondary)
+            Text(workflowFolder.path).font(.callout.monospaced()).textSelection(.enabled)
+            HStack {
+                Button("Show in Finder", systemImage: "folder") {
+                    NSWorkspace.shared.open(FileManager.default.fileExists(atPath: workflowFolder.path) ? workflowFolder : project.url)
+                }
+                Button("Rescan") { refresh += 1 }
+            }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            Divider()
+            WorkspaceSelect(title: "Starter", selection: $starter, options: ["Swift", "Node"], label: { $0 + " tests" })
+            if previewing {
+                Text(starterFile.lastPathComponent).font(.headline)
+                Text(yaml).font(.callout.monospaced()).textSelection(.enabled)
+                Text("Creates a local file only. Runs are manual.").foregroundStyle(.secondary)
+                HStack {
+                    Button("Cancel") { previewing = false }.buttonStyle(WorkspaceButtonStyle())
+                    Button("Create workflow") { createStarter() }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
+                }
+            } else {
+                Button("Preview starter") { previewing = true }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
+            }
+        }.frame(maxWidth: 580, alignment: .leading).workspaceCard(padding: 20).frame(maxWidth: .infinity)
+    }
+
+    private func createStarter() {
+        do {
+            for directory in [workflowFolder.deletingLastPathComponent(), workflowFolder] {
+                guard (try? FileManager.default.destinationOfSymbolicLink(atPath: directory.path)) == nil else {
+                    throw AgentError.launchFailed("Choose a project with a local workflow folder.")
+                }
+                if !FileManager.default.fileExists(atPath: directory.path) {
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+                }
+            }
+            try Data(yaml.utf8).write(to: starterFile, options: .withoutOverwriting)
+            previewing = false
+            refresh += 1
+        } catch { self.error = error.localizedDescription }
     }
 
     private var header: some View {
@@ -181,6 +247,10 @@ struct ProjectPipelinesView: View {
                     }
                     Spacer(minLength: 0)
                     WorkspaceStatusBadge(title: result.status, symbol: status.symbol, tint: status.tint)
+                }
+                if active {
+                    WorkTiming(start: result.date, last: runner?.lastOutputAt)
+                    Text("This job runs locally. You can switch views while Marika stays open.").font(.caption).foregroundStyle(.secondary)
                 }
                 if !active {
                     ViewThatFits(in: .horizontal) {

@@ -335,10 +335,12 @@ public struct ImageAttachment: Codable, Equatable, Hashable, Sendable, Identifia
 public struct UserInput: Sendable, Equatable {
     public var text: String
     public var images: [ImageAttachment]
+    public var contextFiles: [MessageContextFile]
 
-    public init(text: String, images: [ImageAttachment] = []) {
+    public init(text: String, images: [ImageAttachment] = [], contextFiles: [MessageContextFile] = []) {
         self.text = text
         self.images = images
+        self.contextFiles = contextFiles
     }
 }
 

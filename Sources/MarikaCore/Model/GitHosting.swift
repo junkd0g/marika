@@ -166,4 +166,11 @@ public enum HostingAPI {
         case .gitea: return HostingRequest(path: repo.apiRoot + "/pulls/\(item.number).diff")
         }
     }
+
+    static func pullRequest(_ repo: HostingRepository, number: Int) throws -> HostingRequest {
+        guard number > 0 else { throw AgentError.launchFailed("Enter a valid pull request number.") }
+        var request = try list(repo, kind: .pullRequest, page: 1)
+        request.path = String(request.path.prefix(while: { $0 != "?" })) + "/\(number)"
+        return request
+    }
 }

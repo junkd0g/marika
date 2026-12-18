@@ -9,7 +9,44 @@ public final class SessionController: Identifiable {
 
     public private(set) var meta: SessionMeta { didSet { publishLiveChange() } }
     public private(set) var reportedModel: String?
-    public private(set) var items: [TranscriptItem] = [] { didSet { publishLiveChange() } }
+    public private(set) var items: [TranscriptItem] = [] {
+        didSet {
+            if isBusy { lastProgressAt = Date() }
+            publishLiveChange()
+        }
+    }
+    public private(set) var lastProgressAt: Date?
+    private var currentTool: ToolCall? {
+        guard isBusy, phase != .waitingForUser, activity != "Stopping" else { return nil }
+        for item in items.reversed() {
+            if case .turnEnd = item.content { break }
+            if let call = item.tool, call.status == .running { return call }
+        }
+        return nil
+    }
+
+    public var watchingGitHubActions: Bool { currentTool?.watchesGitHubActions == true }
+
+    /// Only surface a link the active GitHub watcher actually reported.
+    public var activeRunURL: URL? {
+        guard let call = currentTool, call.watchesGitHubActions,
+              let match = call.output.suffix(16384).firstMatch(of: #/https://github\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+\b/#)
+        else { return nil }
+        return URL(string: String(match.0))
+    }
+
+    public var progressLabel: String {
+        if phase == .waitingForUser { return "Waiting for you" }
+        guard isBusy else { return "Idle" }
+        if activity == "Stopping" { return "Stopping" }
+        if let call = currentTool {
+            if call.watchesGitHubActions { return "Waiting for GitHub Actions" }
+            if call.kind == .web { return "Waiting for web response" }
+            if call.kind == .mcp { return "Waiting for " + call.name }
+            return call.title
+        }
+        return activity ?? "Working"
+    }
     public private(set) var phase: AgentPhase = .idle { didSet { publishLiveChange() } }
     public private(set) var approvals: [ApprovalRequest] = [] { didSet { publishLiveChange() } }
     public private(set) var todos: [TodoItem] = []
@@ -37,6 +74,28 @@ public final class SessionController: Identifiable {
             draft.images = newValue
             updateDraft(draft)
         }
+    }
+
+    public var draftFiles: [MessageContextFile] {
+        get { meta.draft?.files ?? [] }
+        set {
+            var draft = meta.draft ?? SessionDraft()
+            draft.files = newValue.isEmpty ? nil : newValue
+            updateDraft(draft)
+        }
+    }
+
+    public var handoffEntries: [ProviderHandoff.Entry] {
+        guard meta.needsProviderContext == true else { return [] }
+        return ProviderHandoff.entries(history: items, task: meta.agentTask?.prompt)
+    }
+
+    public func includeHandoffEntry(_ id: ProviderHandoff.Entry.ID, included: Bool) {
+        guard meta.needsProviderContext == true else { return }
+        var excluded = meta.excludedHandoffEntries ?? []
+        if included { excluded.remove(id) } else { excluded.insert(id) }
+        meta.excludedHandoffEntries = excluded.isEmpty ? nil : excluded
+        onDraftChange?(self)
     }
 
     /// Called when transcript content or session settings change.
@@ -159,8 +218,14 @@ public final class SessionController: Identifiable {
         onDraftChange?(self)
     }
 
-    public func send(_ input: UserInput) {
-        guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !input.images.isEmpty else { return }
+    public func setChatIntent(_ intent: ChatIntent) {
+        meta.chatIntent = intent
+        onDraftChange?(self)
+    }
+
+    public func send(_ input: UserInput, intent: ChatIntent = .build) {
+        let fileReferences = input.contextFiles.filter(\.included).map(\.label)
+        guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !input.images.isEmpty || !fileReferences.isEmpty else { return }
         if !isBusy { applyQueuedAgentIfIdle() }
         do { try authorizeSharing?(meta.agent) }
         catch { addNotice(Notice(level: .error, text: error.localizedDescription)); return }
@@ -176,11 +241,13 @@ public final class SessionController: Identifiable {
         let startsTurn = !isBusy
         let epoch = connectionEpoch
         flushDeltas()
-        let handoffItems = meta.needsProviderContext == true ? items : []
+        let excluded = meta.excludedHandoffEntries ?? []
+        let selectedHandoff = handoffEntries.filter { !excluded.contains($0.id) }
         let isFirstMessage = !items.contains { if case .user = $0.content { true } else { false } }
-        append(TranscriptItem(id: UUID().uuidString, content: .user(text: input.text, images: input.images)))
+        append(TranscriptItem(id: UUID().uuidString, content: .user(text: input.text, images: input.images),
+                              fileReferences: fileReferences.isEmpty ? nil : fileReferences))
         if isFirstMessage {
-            if meta.agentTask == nil { meta.title = Self.title(from: input.text) }
+            if meta.agentTask == nil { meta.title = Self.title(from: input.text.isEmpty ? fileReferences.first ?? "" : input.text) }
             else if meta.title == "New session" { meta.title = AgentTaskName.suggested(from: input.text) }
         }
         meta.updatedAt = Date()
@@ -202,11 +269,13 @@ public final class SessionController: Identifiable {
                 try Task.checkCancellation()
                 guard epoch == connectionEpoch else { throw CancellationError() }
                 let handoff = meta.needsProviderContext == true
-                let outgoing = handoff ? ProviderHandoff.input(input, history: handoffItems, task: meta.agentTask?.prompt) : input
+                let message = MessageContextFile.applying(to: intent.applying(to: input))
+                let outgoing = handoff ? ProviderHandoff.input(message, entries: selectedHandoff) : message
                 try authorizeSharing?(meta.agent)
                 try await agent.send(outgoing)
                 if handoff, epoch == connectionEpoch {
                     meta.needsProviderContext = nil
+                    meta.excludedHandoffEntries = nil
                     notifyChange()
                 }
             } catch is CancellationError {
@@ -237,6 +306,10 @@ public final class SessionController: Identifiable {
     }
 
     public func answer(_ request: ApprovalRequest, with decision: ApprovalDecision) {
+        if meta.agentTask?.codeReviewRunID != nil, case .approvePlan = decision {
+            answer(request, with: .denyWithFeedback("Keep reviewing the saved diff and report findings without editing the project."))
+            return
+        }
         if decision != .deny {
             do { try authorizeSharing?(meta.agent) }
             catch { addNotice(Notice(level: .error, text: error.localizedDescription)); return }
@@ -259,7 +332,7 @@ public final class SessionController: Identifiable {
 
     public func update(settings: AgentSettings) {
         var settings = settings
-        settings.mode = settings.mode.supported(by: meta.agent)
+        settings.mode = meta.agentTask?.codeReviewRunID == nil ? settings.mode.supported(by: meta.agent) : .plan
         guard settings != meta.settings else { return }
         meta.settings = settings
         notifyChange()
@@ -269,7 +342,8 @@ public final class SessionController: Identifiable {
 
     /// Retains the app conversation, draft and worktree, but never reuses another provider's resume ID.
     @discardableResult public func switchAgent(to kind: AgentKind) -> Bool {
-        guard !isBusy, meta.agent != kind, meta.agentTask?.workspace?.status != .discarded else { return false }
+        guard !isBusy, meta.agent != kind, meta.agentTask?.codeReviewRunID == nil,
+              meta.agentTask?.workspace?.status != .discarded else { return false }
         disconnect()
         meta.queuedAgent = nil
         if meta.agentTask != nil { meta.agentHandle = ProjectChat.handle(for: meta) }
@@ -290,7 +364,7 @@ public final class SessionController: Identifiable {
     }
 
     @discardableResult public func requestAgentSwitch(to kind: AgentKind) -> Bool {
-        guard meta.agentTask?.workspace?.status != .discarded else { return false }
+        guard meta.agentTask?.codeReviewRunID == nil, meta.agentTask?.workspace?.status != .discarded else { return false }
         if isBusy {
             meta.queuedAgent = kind == meta.agent ? nil : kind
             notifyChange()
@@ -422,6 +496,7 @@ public final class SessionController: Identifiable {
         case .modeInForce(let mode):
             runningMode = mode
         case .activity(let activity):
+            if activity != self.activity { lastProgressAt = Date() }
             self.activity = activity
         case .textFinished(let id, let text, let parent):
             clearRetryNotice()
@@ -476,7 +551,7 @@ public final class SessionController: Identifiable {
         let changed = self.phase != phase
         // The CLI reports `running` again right after an approval, and that must not restart
         // the clock for the turn.
-        if phase != .idle, turnStartedAt == nil { turnStartedAt = Date() }
+        if phase != .idle, turnStartedAt == nil { turnStartedAt = Date(); lastProgressAt = turnStartedAt }
         if phase == .idle {
             turnStartedAt = nil
             activity = nil
@@ -675,5 +750,11 @@ public final class SessionController: Identifiable {
         let line = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? "New session"
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         return trimmed.count > 60 ? String(trimmed.prefix(60)) + "…" : trimmed
+    }
+}
+
+private extension ToolCall {
+    var watchesGitHubActions: Bool {
+        kind == .shell && (detail.contains("gh run watch") || detail.contains("gh pr checks") && detail.contains("--watch"))
     }
 }

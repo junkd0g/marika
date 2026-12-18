@@ -46,11 +46,12 @@ extension AppModel {
         if target.meta.agent == .gemini, target.isBusy {
             throw AgentError.launchFailed("Wait for Gemini to finish its current turn. Your draft has been kept.")
         }
-        target.send(UserInput(text: routed.text, images: input.images))
+        target.send(UserInput(text: routed.text, images: input.images, contextFiles: input.contextFiles), intent: source.meta.chatIntent ?? .build)
         if source.draft.trimmingCharacters(in: .whitespacesAndNewlines) == input.text,
-            source.draftImages == input.images {
+            source.draftImages == input.images, source.draftFiles == input.contextFiles {
             source.draft = ""
             source.draftImages = []
+            source.draftFiles = []
         }
         openAgentChat(target.id)
     }

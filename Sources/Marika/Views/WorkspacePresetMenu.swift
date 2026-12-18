@@ -6,8 +6,20 @@ struct WorkspacePresetMenu: View {
     let project: Project
     var body: some View {
         Menu {
-            ForEach(WorkspaceFocus.allCases) { focus in
-                Button { model.applyViewPreset(focus.preset, project: project) } label: { Label(focus.rawValue, systemImage: focus.symbol) }
+            let selected = model.layout(for: project.id).panel
+            let suggested = WorkspaceFocus.allCases.filter { $0.preset.primary == selected || $0.preset.secondary == selected }
+            if !suggested.isEmpty {
+                Section("With " + selected.title) {
+                    ForEach(suggested) { focus in
+                        Button { model.applyViewPreset(focus.preset, project: project) } label: {
+                            Label(focus.rawValue + " · " + focus.detail, systemImage: focus.symbol)
+                        }
+                    }
+                }
+                Divider()
+            }
+            ForEach(WorkspaceFocus.allCases.filter { !suggested.contains($0) }) { focus in
+                Button { model.applyViewPreset(focus.preset, project: project) } label: { Label(focus.rawValue + " · " + focus.detail, systemImage: focus.symbol) }
             }
             if let presets = model.project(id: project.id)?.viewPresets, !presets.isEmpty {
                 Divider()
@@ -18,7 +30,7 @@ struct WorkspacePresetMenu: View {
             }
             Divider()
             Button("Save current layout…") { model.promptForViewPreset(project: project) }
-        } label: { Image(systemName: "rectangle.3.group") }
+        } label: { Label("Layout", systemImage: "rectangle.3.group") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help("Focused workspace layouts").accessibilityLabel("Workspace layouts")
         #if DEBUG

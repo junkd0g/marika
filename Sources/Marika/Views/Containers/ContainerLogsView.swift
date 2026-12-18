@@ -4,6 +4,10 @@ import MarikaCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension ContainerResource {
+    var supportsLogQuery: Bool { [.container, .pod, .deployment, .statefulSet, .daemonSet, .job, .cronJob, .service].contains(kind) }
+}
+
 struct ContainerLogsView: View {
     @Environment(AppModel.self) private var model
     let project: Project
@@ -12,7 +16,7 @@ struct ContainerLogsView: View {
     @State private var connectionSheet = false
     @State private var width: CGFloat = 1000
     @State private var height: CGFloat = 600
-    private var sources: [ContainerResource] { workspace.inventory.resources.filter { [.container, .pod, .deployment, .statefulSet, .daemonSet, .job, .cronJob, .service].contains($0.kind) }.sorted { $0.name < $1.name } }
+    private var sources: [ContainerResource] { workspace.inventory.resources.filter(\.supportsLogQuery).sorted { $0.name < $1.name } }
     private var source: ContainerResource? { sources.first { $0.id == logs.sourceID } }
     private var containers: [String] {
         guard let source else { return [] }
@@ -49,25 +53,29 @@ struct ContainerLogsView: View {
                         #if DEBUG
                         .background(DebugViewMarker(name: "log-run"))
                         #endif
-                    Button("Stop") { logs.stop() }.buttonStyle(WorkspaceButtonStyle(compact: true)).disabled(!logs.isRunning && !logs.isLoading)
+                    if logs.isRunning && logs.live {
+                        Button("Stop") { logs.stop() }.buttonStyle(WorkspaceButtonStyle(compact: true))
                         #if DEBUG
                         .background(DebugViewMarker(name: "log-stop"))
                         #endif
+                    }
                 }
-                HStack(spacing: 10) {
-                    WorkspaceSearchField(placeholder: "Filter returned lines", text: $logs.search)
-                        #if DEBUG
-                        .background(DebugViewMarker(name: "log-search"))
-                        #endif
-                    WorkspaceSelect(title: "Level", selection: $logs.severity, options: [.all, .warningsAndErrors, .errors], label: {
-                        switch $0 { case .all: "All levels"; case .warningsAndErrors: "Warnings + errors"; case .errors: "Errors" }
-                    }, height: 36).frame(width: width < 600 ? 120 : 165)
-                    Menu {
-                        Toggle("Follow new entries", isOn: $logs.follow)
-                        Button("Copy logs") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(exportText, forType: .string) }.disabled(logs.entries.isEmpty)
-                        Button("Save logs…", action: save).disabled(logs.entries.isEmpty)
-                    } label: { Image(systemName: "ellipsis").frame(width: 24, height: 28) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Log options")
+                if !logs.buffer.entries.isEmpty {
+                    HStack(spacing: 10) {
+                        WorkspaceSearchField(placeholder: "Filter returned lines", text: $logs.search)
+                            #if DEBUG
+                            .background(DebugViewMarker(name: "log-search"))
+                            #endif
+                        WorkspaceSelect(title: "Level", selection: $logs.severity, options: [.all, .warningsAndErrors, .errors], label: {
+                            switch $0 { case .all: "All levels"; case .warningsAndErrors: "Warnings + errors"; case .errors: "Errors" }
+                        }, height: 36).frame(width: width < 600 ? 120 : 165)
+                        Menu {
+                            Toggle("Follow new entries", isOn: $logs.follow)
+                            Button("Copy logs") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(exportText, forType: .string) }.disabled(logs.entries.isEmpty)
+                            Button("Save logs…", action: save).disabled(logs.entries.isEmpty)
+                        } label: { Image(systemName: "ellipsis").frame(width: 24, height: 28) }
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Log options")
+                    }
                 }
                 if let error = logs.error { Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                 if let note = logs.note { Text(note).font(.caption).foregroundStyle(.secondary) }
@@ -116,7 +124,8 @@ struct ContainerLogsView: View {
 
     private var heading: some View {
         HStack(spacing: 12) {
-            Text("Logs").font(.title2.weight(.semibold))
+            Text(logs.backend == .runtime ? (source?.name ?? (logs.sourceID == "all" ? "All logs" : "Logs")) : "Logs")
+                .font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.middle)
             WorkspaceTabPicker(title: "Source", selection: $logs.backend, options: [.runtime, .loki], label: { $0 == .runtime ? "Containers" : "Loki history" }).frame(width: 225)
                 #if DEBUG
                 .background(DebugViewMarker(name: "log-backend"))

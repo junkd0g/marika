@@ -13,17 +13,20 @@ struct ProjectQAView: View {
     @State private var image: QAEvidence?
     @State private var showArchived = false
 
+    @State private var showSettings = false
+    private var starting: Bool { qa.section == "Cases" && qa.data.cases.isEmpty && !qa.recording }
     private var cases: [QACase] { qa.data.cases.filter { $0.archived == showArchived } }
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 header
-                environment
+                if !starting { environment }
                 if let error = qa.error {
                     HStack { Text(error).font(.caption).textSelection(.enabled); Spacer(); Button("Dismiss") { qa.error = nil } }
                         .foregroundStyle(Theme.attention).padding(12)
                 }
                 Divider()
+                if starting { firstTest } else {
                 if geometry.size.width < 650, qa.section != "Release" { compactPicker.padding(12) }
                 HStack(spacing: 0) {
                     if geometry.size.width >= 650, qa.section != "Release" { sidebar.frame(width: 205); Divider() }
@@ -35,6 +38,7 @@ struct ProjectQAView: View {
                             caseDetail(test)
                         } else { emptyState }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 }
             }.background(Theme.canvas)
         }
@@ -62,13 +66,9 @@ struct ProjectQAView: View {
                 }
                 Spacer()
                 if qa.busy { ProgressView().controlSize(.small) }
-                Picker("QA section", selection: $qa.section) {
-                    Text("Cases").tag("Cases")
-                    Text("Runs").tag("Runs")
-                    Text("Release").tag("Release")
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 205)
+                WorkspaceTabPicker("QA section", selection: $qa.section, options: ["Cases", "Runs", "Release"], fillsWidth: false)
             }
-            if qa.section != "Release" {
+            if qa.section != "Release", !starting {
                 ViewThatFits(in: .horizontal) {
                     HStack { buttons }
                     VStack(alignment: .leading, spacing: 8) { HStack { createButtons }; HStack { browserButtons } }
@@ -82,8 +82,13 @@ struct ProjectQAView: View {
     @ViewBuilder private var createButtons: some View {
         Button("New case", systemImage: "plus") { editing = QACase(title: "", steps: [QAStep(action: "", expected: "")]) }
         Button("Draft cases", systemImage: "sparkles") { showsGenerator = true }
+        if qa.data.cases.contains(where: { $0.approved && !$0.archived }) {
         Button("Run suite") { Task { await performAsync { _ = try await qa.startRun(cases: qa.data.cases.filter { $0.approved && !$0.archived }) } } }
             .disabled(qa.busy || !qa.data.cases.contains(where: { $0.approved && !$0.archived }))
+        }
+        importButton
+    }
+    @ViewBuilder private var importButton: some View {
         Button("Import CI report…", systemImage: "square.and.arrow.down") {
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.json]
@@ -235,8 +240,47 @@ struct ProjectQAView: View {
         Button("Replay web journey", systemImage: "arrow.clockwise") { Task { await performAsync { try await qa.replay(test) } } }
             .disabled(!test.canReplay || qa.busy || qa.recording)
     }
+    private var firstTest: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("How would you like to create the first test?").font(.title2.weight(.semibold))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
+                    path("Write a case", "note.text", "Specify the steps and expected result.", "New case") {
+                        editing = QACase(title: "", steps: [QAStep(action: "", expected: "")])
+                    }
+                    path("Draft with an agent", "sparkles", "Review a test plan before saving cases.", "Draft plan") { showsGenerator = true }
+                    path("Record a journey", "record.circle", "Capture steps in the project browser.", "Record") {
+                        perform { try qa.startRecording() }
+                    }.disabled(qa.busy)
+                }
+                HStack { sample; Spacer(); importButton }.buttonStyle(WorkspaceButtonStyle(compact: true))
+                DisclosureGroup(isExpanded: $showSettings) {
+                    environment.padding(.top, 14)
+                } label: { Label("Run settings · " + qa.data.environment + " · " + qa.data.build, systemImage: "slider.horizontal.3") }
+                .workspaceCard()
+            }.padding(25)
+        }
+    }
+
+    private func path(_ title: String, _ icon: String, _ detail: String, _ action: String, run: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            WorkspaceGlyph(name: icon)
+            Text(title).font(.headline)
+            Text(detail).foregroundStyle(.secondary).lineLimit(3, reservesSpace: true)
+            Button(action, action: run).buttonStyle(WorkspaceButtonStyle(kind: .secondary))
+        }.frame(maxWidth: .infinity, alignment: .leading).workspaceCard()
+    }
+
+    private var sample: some View {
+        Button("Try a sample case") {
+            editing = QACase(title: "Search and clear a filter", requirement: "A user can find an item and return to all results.",
+                steps: [QAStep(action: "Search for an existing item.", expected: "Only matching results appear."),
+                        QAStep(action: "Clear the search.", expected: "All results are visible again.")])
+        }
+    }
+
     private var emptyState: some View {
-        ContentUnavailableView("Test the complete journey", systemImage: "checklist", description: Text("Create a case, draft cases from a requirement, or record a browser journey. Results stay linked to their tested build."))
+        ContentUnavailableView(qa.section == "Runs" ? "Select a run" : "Select a case", systemImage: "checklist")
     }
     private func perform(_ action: () throws -> Void) { do { try action(); qa.error = nil } catch { qa.error = error.localizedDescription } }
     private func performAsync(_ action: () async throws -> Void) async { do { try await action(); qa.error = nil } catch { qa.error = error.localizedDescription } }

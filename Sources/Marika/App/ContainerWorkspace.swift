@@ -108,8 +108,13 @@ struct ContainerOperationPrompt: Identifiable {
         generation += 1; inventory = ContainerInventory(); selectedID = nil; error = nil; namespaces = []
     }
     func refresh() async {
+        guard !isBusy else { return }
         if !discovered { await discover() }
-        guard let target, !isBusy else { return }
+        guard !isBusy else { return }
+        await refreshInventory()
+    }
+    private func refreshInventory() async {
+        guard let target else { return }
         generation += 1; let token = generation, provider = settings.provider, namespace = settings.namespace
         isLoading = true
         defer { if generation == token { isLoading = false } }
@@ -218,8 +223,9 @@ struct ContainerOperationPrompt: Identifiable {
                 if output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { output = "Completed." }
             } catch is CancellationError { output = "Cancelled. Refresh to check the current state." }
             catch { failure = error.localizedDescription; output = error.localizedDescription }
+            // Keep controls locked until the inventory reflects the operation.
+            if !Task.isCancelled { await refreshInventory() }
             isBusy = false; operationTask = nil
-            await refresh()
             if let failure { self.error = failure }
         }
     }

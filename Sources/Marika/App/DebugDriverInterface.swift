@@ -115,7 +115,7 @@
                 log("review findings=\(review.findings.count) sourceLines=\(scan.inventory?.sourceLines ?? 0)")
             case "toolQuery":
                 guard let sheet = window()?.attachedSheet, let root = sheet.contentView else { throw DriverError("no tool sheet") }
-                let placeholder = model.showsCommandPalette ? "What would you like to do?" : "Search in \(model.selectedProject?.name ?? "")…"
+                let placeholder = model.paletteShowsTools ? "Search tools, e.g. Kubernetes or diff" : model.showsCommandPalette ? "What would you like to do?" : "Search in \(model.selectedProject?.name ?? "")…"
                 guard let field = textField(in: root, placeholder: placeholder) else { throw DriverError("tool query field not found") }
                 sheet.makeFirstResponder(field)
                 guard let editor = field.currentEditor() as? NSTextView else { throw DriverError("tool query not editable") }

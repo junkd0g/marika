@@ -26,6 +26,18 @@ struct AgentReviewView: View {
                     #endif
             }.padding(20)
             Divider()
+            HStack(spacing: 10) {
+                if let review { Text(review.files.count == 1 ? "1 changed file" : "\(review.files.count) changed files").font(.headline) }
+                Spacer()
+                Button("Open Worktree") {
+                    if let workspace { NSWorkspace.shared.open(URL(fileURLWithPath: workspace.workingPath)) }
+                }
+                Button("Refresh") { Task { await refresh() } }.disabled(busy || agentIsBusy)
+                Button("Review in Editor") {
+                    dismiss()
+                    Task { await model.openAgentReview(session.id) }
+                }.disabled(agentIsBusy)
+            }.buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true)).padding(.horizontal, 20).padding(.vertical, 8)
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Theme.attention).padding(16)
                     #if DEBUG
@@ -48,17 +60,12 @@ struct AgentReviewView: View {
             else { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
             Divider()
             HStack(spacing: 10) {
-                Button("Open Worktree") {
-                    if let workspace { NSWorkspace.shared.open(URL(fileURLWithPath: workspace.workingPath)) }
-                }
-                Button("Refresh") { Task { await refresh() } }.disabled(busy || agentIsBusy)
-                Button("Review in Editor") {
-                    dismiss()
-                    Task { await model.openAgentReview(session.id) }
-                }.disabled(agentIsBusy)
-                Spacer()
                 Button("Discard…", role: .destructive) { confirmingDiscard = true }.disabled(busy || agentIsBusy)
-                Button("Apply to Project") { Task { await apply() } }
+                    .buttonStyle(WorkspaceButtonStyle(kind: .destructive))
+                Spacer()
+                if let project = model.project(for: session) { Label(project.name, systemImage: "folder").foregroundStyle(.secondary).lineLimit(1) }
+                Button("Cancel") { dismiss() }.buttonStyle(WorkspaceButtonStyle())
+                Button(review?.files.count == 1 ? "Apply 1 file" : "Apply \(review?.files.count ?? 0) files") { Task { await apply() } }
                     .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).keyboardShortcut(.return, modifiers: .command)
                     .disabled(busy || agentIsBusy || review?.isEmpty != false)
             }.controlSize(.small).padding(16)

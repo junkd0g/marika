@@ -8,24 +8,24 @@ enum Theme {
     static let body = Font.system(size: 14)
     static let displayTitle = Font.custom("Georgia", size: 34, relativeTo: .largeTitle)
     static let radius: CGFloat = 14
-    static let workspaceRadius: CGFloat = 22
-    static let composerRadius: CGFloat = 24
+    static let workspaceRadius: CGFloat = 14
+    static let composerRadius: CGFloat = 18
 
     static let addition = Color.green
     static let deletion = Color.red
     static let attention = Color.orange
     static let surface = adaptive(light: 0xF0EFEB, dark: 0x20211F)
     static let hairline = adaptive(light: 0xDEDFD9, dark: 0x343632)
-    static let canvas = adaptive(light: 0xFCFBF8, dark: 0x141513)
+    static let canvas = adaptive(light: 0xFDFEFB, dark: 0x161C1A)
     static let designCanvas = adaptive(light: 0xF0F0EB, dark: 0x191B18)
     static let panel = adaptive(light: 0xF5F4F0, dark: 0x1C1E1B)
-    static let chrome = adaptive(light: 0xEBECE6, dark: 0x252623)
+    static let chrome = adaptive(light: 0xF1F3EF, dark: 0x202724)
     static let sidebar = chrome
-    static let composer = adaptive(light: 0xF0F0EB, dark: 0x20221F)
-    static let selection = adaptive(light: 0xDDE0D8, dark: 0x373A34)
+    static let composer = adaptive(light: 0xFFFFFF, dark: 0x252C2A)
+    static let selection = adaptive(light: 0xDDEFE8, dark: 0x203E36)
     static let userMessageAccent = adaptive(light: 0x6C743F, dark: 0xA9B46B)
-    static let ink = adaptive(light: 0x272A25, dark: 0xE6E7E1)
-    static let action = adaptive(light: 0x187D86, dark: 0x64B5BE)
+    static let ink = adaptive(light: 0x242925, dark: 0xF2F5F2)
+    static let action = adaptive(light: 0x106C60, dark: 0x8AE0C1)
     static let field = adaptive(light: 0xF9F9F5, dark: 0x242722)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
@@ -58,7 +58,7 @@ extension View {
 
     func workspaceCard(padding: CGFloat = 18) -> some View {
         self.padding(padding)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .background(Theme.composer, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.hairline.opacity(0.7)) }
     }
 

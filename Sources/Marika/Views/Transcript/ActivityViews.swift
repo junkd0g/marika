@@ -89,10 +89,18 @@ struct ActivityGroup: View {
                         EmptyView()
                     }
                 }
-            } else if items.compactMap(\.tool).contains(where: { $0.name.hasSuffix("project_publish_design") && $0.status == .succeeded }) {
-                Button { model.openDesign(for: projectID) } label: {
-                    Label("Open Design", systemImage: "square.on.circle")
-                }.buttonStyle(.borderless)
+            } else {
+                let successful = items.compactMap(\.tool).filter { $0.status == .succeeded }
+                if successful.contains(where: { $0.name.hasSuffix("project_publish_design") }) {
+                    Button { model.openDesign(for: projectID) } label: {
+                        Label("Open Design", systemImage: "square.on.circle")
+                    }.buttonStyle(.borderless)
+                }
+                if successful.contains(where: { $0.name.hasSuffix("project_propose_code_review") }) {
+                    Button { model.openCodeReviewDrafts(for: projectID) } label: {
+                        Label("Open review drafts", systemImage: "checklist")
+                    }.buttonStyle(.borderless)
+                }
             }
         }
     }
@@ -208,6 +216,12 @@ struct ToolRow: View {
             if call.name.hasSuffix("project_publish_design"), call.status == .succeeded {
                 Button { model.openDesign(for: projectID) } label: {
                     Label("Open Design", systemImage: "square.on.circle")
+                }
+                .buttonStyle(.borderless).padding(.leading, 24)
+            }
+            if call.name.hasSuffix("project_propose_code_review"), call.status == .succeeded {
+                Button { model.openCodeReviewDrafts(for: projectID) } label: {
+                    Label("Open review drafts", systemImage: "checklist")
                 }
                 .buttonStyle(.borderless).padding(.leading, 24)
             }

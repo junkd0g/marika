@@ -62,7 +62,7 @@ struct ProjectCodeView: View {
                     }
             }
             VStack(spacing: 0) {
-                fileTabs
+                if !editor.documents.isEmpty { fileTabs }
                 editorToolbar
                 if let document = editor.selectedDocument, document.isMarkdown {
                     MarkdownModeBar(document: document, editor: editor)
@@ -111,12 +111,13 @@ struct ProjectCodeView: View {
                             .font(.system(size: 32, weight: .light)).foregroundStyle(Color.accentColor)
                         Text(editor.isOpening ? "Opening file…" : "Open a file")
                             .font(.system(size: 20, weight: .semibold))
-                        Text("Open code, images, PDFs, and other files from the list on the left.")
-                            .font(.system(size: 13)).foregroundStyle(.secondary)
-                        Button("Open File…  ⌘P") { editor.showsQuickOpen = true }
-                            .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).padding(.vertical, 4)
-                        Text("⌘S to save  ·  ⌘F to find  ·  ⇧⌘E for files")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(editor.root.lastPathComponent).foregroundStyle(.secondary)
+                        Button("Quick open   ⌘P") { editor.showsQuickOpen = true }
+                            .buttonStyle(WorkspaceButtonStyle(kind: .primary)).padding(.top, 4)
+                        if FileManager.default.fileExists(atPath: editor.root.appendingPathComponent("README.md").path) {
+                            Button("Open README.md", systemImage: "doc.text") { Task { await editor.open("README.md") } }
+                                .buttonStyle(WorkspaceButtonStyle(kind: .quiet))
+                        }
                     }
                     .multilineTextAlignment(.center)
                     .padding(24)
@@ -252,7 +253,7 @@ struct ProjectCodeView: View {
             toolbarButton("sidebar.left", help: "Toggle file list (⌘\\)") {
                 if isCompact { editor.showsQuickOpen = true } else { editor.showsNavigator.toggle() }
             }
-            if !isCompact {
+            if !isCompact && !editor.documents.isEmpty {
                 toolbarButton("chevron.left", help: "Previous visited file (⌘[)") { editor.goBack() }.disabled(!editor.canGoBack)
                 toolbarButton("chevron.right", help: "Next visited file (⌘])") { editor.goForward() }.disabled(!editor.canGoForward)
                 toolbarDivider
@@ -260,7 +261,7 @@ struct ProjectCodeView: View {
             if let document = editor.selectedDocument {
                 FileBreadcrumbs(editor: editor, document: document)
             } else {
-                Text("Workspace").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(editor.root.lastPathComponent).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
             if let document = editor.selectedDocument, document.isEditable {

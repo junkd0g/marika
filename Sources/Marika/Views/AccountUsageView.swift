@@ -38,9 +38,23 @@ struct AccountUsageView: View {
     }
 
     private var cards: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: compact ? 310 : 240), spacing: 12, alignment: .topLeading)], spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(model.signedInUsageProviders) { agent in
-                accountCard(agent)
+                if model.rateLimits[agent]?.windows.isEmpty == false {
+                    accountCard(agent)
+                } else {
+                    HStack(spacing: 10) {
+                        Text(agent.shortName).font(.headline)
+                        Text(model.limitSummary(for: agent)).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        if let reset = model.rateLimits[agent]?.resetsAt, reset > Date() {
+                            Text("Resets \(Format.reset(reset))").font(.caption)
+                        }
+                    }.workspaceCard(padding: 12)
+                    #if DEBUG
+                    .background(DebugViewMarker(name: "account-limit-" + agent.rawValue))
+                    #endif
+                }
             }
         }
     }
@@ -56,16 +70,13 @@ struct AccountUsageView: View {
             if let plan = status?.plan, !plan.isEmpty {
                 Text(plan).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            if let snapshot, !snapshot.windows.isEmpty {
-                ForEach(snapshot.windows) { window in meter(window) }
-            } else {
-                Text(model.limitSummary(for: agent)).font(.caption).foregroundStyle(.secondary)
+            if let snapshot {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 216), spacing: 22, alignment: .topLeading)], spacing: 14) {
+                    ForEach(snapshot.windows) { window in meter(window) }
+                }
             }
             if let snapshot, !snapshot.windows.isEmpty, snapshot.isExhausted, (snapshot.resetsAt ?? .distantFuture) > Date() {
                 Text("Limit reached").font(.caption).foregroundStyle(Theme.attention)
-            }
-            if let snapshot, snapshot.windows.isEmpty, let reset = snapshot.resetsAt, reset > Date() {
-                Text("Resets \(Format.reset(reset))").font(.caption).foregroundStyle(.secondary)
             }
             if let observed = snapshot?.measuredAt {
                 Text("Last read \(observed.formatted(.relative(presentation: .named)))")
@@ -89,7 +100,7 @@ struct AccountUsageView: View {
                 Spacer(minLength: 4)
                 Text(expired ? "Awaiting refresh" : window.remainingFraction.formatted(.percent.precision(.fractionLength(0))) + " left")
                     .monospacedDigit().fixedSize()
-            }.font(.caption)
+            }.font(.callout.weight(.medium))
             if !expired {
                 ProgressView(value: window.remainingFraction)
                     .tint(window.remainingFraction < 0.1 ? .red : window.remainingFraction < 0.3 ? Theme.attention : Theme.action)

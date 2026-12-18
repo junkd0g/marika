@@ -297,7 +297,7 @@ private struct MessageRow: View {
         switch item.content {
         case .user(let text, let images):
             VStack(alignment: .trailing, spacing: 6) {
-                UserMessage(text: text, images: images)
+                UserMessage(text: text, images: images, fileReferences: item.fileReferences ?? [])
                     .help("You · " + item.date.formatted(date: .omitted, time: .shortened))
                 ForEach(createdTickets) { ticket in
                     Button {
@@ -324,6 +324,7 @@ private struct MessageRow: View {
 private struct UserMessage: View {
     let text: String
     let images: [ImageAttachment]
+    let fileReferences: [String]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -346,6 +347,10 @@ private struct UserMessage: View {
                     }
                     if !text.isEmpty {
                         SelectableMessageText(text, markdown: false, fillsWidth: false)
+                    }
+                    ForEach(Array(fileReferences.enumerated()), id: \.offset) { _, file in
+                        Label(file, systemImage: "doc").font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
                     }
                 }
                 .padding(.leading, 12)
@@ -458,7 +463,7 @@ private struct WorkingIndicator: View {
     private var label: String {
         if session.phase == .waitingForUser { return "Waiting for you" }
         if writing { return "Writing reply" }
-        return session.activity ?? "Working"
+        return session.progressLabel
     }
 
     var body: some View {

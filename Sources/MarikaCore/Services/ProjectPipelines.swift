@@ -67,6 +67,7 @@ public enum PipelineDiscovery {
 
 @MainActor @Observable public final class ProjectPipelineRunner {
     public private(set) var active: PipelineResult?
+    public private(set) var lastOutputAt: Date?
     public var onFinish: ((PipelineResult) -> Void)?
     @ObservationIgnored private var child: ProcessGroup?
     @ObservationIgnored private var poll: Task<Void, Never>?
@@ -78,6 +79,7 @@ public enum PipelineDiscovery {
         guard active == nil, job.reason == nil else { return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let result = PipelineResult(jobID: job.id, image: job.workflow.isEmpty ? nil : image, title: job.workflow.isEmpty ? job.title : job.workflow + " · " + job.job + " · " + job.event, runner: job.workflow.isEmpty ? "Local Mac" : "Docker · " + job.runner, status: "Running", log: "")
+        lastOutputAt = nil
         active = result
         logURL = file
         let command: String
@@ -123,7 +125,7 @@ public enum PipelineDiscovery {
         guard let size = try? handle.seekToEnd() else { return }
         try? handle.seek(toOffset: size > 64_000 ? size - 64_000 : 0)
         let log = String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self).withoutTerminalCodes
-        if active?.log != log { active?.log = log }
+        if active?.log != log { active?.log = log; lastOutputAt = Date() }
     }
     private func finish(_ status: String) {
         poll?.cancel(); poll = nil

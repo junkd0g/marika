@@ -6,6 +6,8 @@ struct ProjectGitHostingView: View {
     @Environment(AppModel.self) private var model
     let project: Project
     @Bindable var workspace: GitHostingWorkspace
+    @State private var createKind = HostingItemKind.pullRequest
+    @State private var width: CGFloat = 900
     @State private var showsCreate = false
     @State private var showsAccount = false
     @State private var comment = ""
@@ -16,19 +18,31 @@ struct ProjectGitHostingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Git Hosting").font(.title2.bold())
+                Text(workspace.provider.rawValue).font(.title2.bold())
                 Spacer()
-                Button("Account…") { showsAccount = true }
-                Button("Refresh") { Task { await workspace.refresh() } }.disabled(workspace.busy)
-                Button("Create…") { showsCreate = true }.disabled(workspace.repository == nil || workspace.busy)
+                Button("Account…", systemImage: "person.crop.circle") { showsAccount = true }.buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await workspace.refresh() } }
+                    .labelStyle(.iconOnly).buttonStyle(WorkspaceButtonStyle(compact: true)).disabled(workspace.busy)
+                Menu("Create", systemImage: "plus") {
+                    Button("Pull request…") { createKind = .pullRequest; showsCreate = true }
+                    if workspace.provider.supportsIssues { Button("Issue…") { createKind = .issue; showsCreate = true } }
+                }.menuStyle(.borderlessButton).fixedSize().workspaceControl(height: 30).disabled(workspace.repository == nil || workspace.busy)
             }
             ViewThatFits(in: .horizontal) {
-                HStack { provider; remote; kind }
+                HStack { provider; remote.frame(minWidth: 170); kind }
                 VStack(alignment: .leading) { remote; HStack { provider; kind } }
             }.disabled(workspace.busy)
             if let error = workspace.error { Text(error).foregroundStyle(Theme.attention).textSelection(.enabled).font(.callout) }
             if workspace.busy { ProgressView().controlSize(.small) }
-            HSplitView {
+            if width < 720 {
+                Picker("Select item", selection: $workspace.selectedID) {
+                    Text("Select an item").tag(nil as String?)
+                    ForEach(workspace.items) { item in Text("#\(item.number)  \(item.title)").tag(Optional(item.id)) }
+                }.labelsHidden().frame(maxWidth: .infinity)
+                requestDetails
+                pagination
+            } else {
+                HSplitView {
                 VStack {
                     List(workspace.items, selection: $workspace.selectedID) { item in
                         VStack(alignment: .leading, spacing: 5) {
@@ -36,39 +50,20 @@ struct ProjectGitHostingView: View {
                             Text(item.author + " · " + item.state).font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 5).tag(item.id)
                     }.overlay { if workspace.items.isEmpty && !workspace.busy { Text("No items on this page.").foregroundStyle(.secondary) } }
-                    HStack {
-                        Button("Previous") { workspace.page -= 1; Task { await workspace.refresh() } }.disabled(workspace.page <= 1 || workspace.busy)
-                        Text("Page \(workspace.page)").font(.caption)
-                        Button("Next") { workspace.page += 1; Task { await workspace.refresh() } }.disabled(!workspace.hasMore || workspace.busy)
-                    }.padding(.bottom, 8)
+                    pagination
                 }.frame(minWidth: 190, idealWidth: 250)
-                if let item = workspace.selected {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(item.title).font(.headline).textSelection(.enabled)
-                            if let source = item.sourceBranch, let target = item.targetBranch { Text(source + " → " + target).font(.caption.monospaced()).textSelection(.enabled) }
-                            HStack {
-                                if let url = item.url { Link("Open on host", destination: url) }
-                                Button("Use in Chat") { Task { await model.useHostedItem(item, project: project) } }
-                                if item.kind == .pullRequest { Button("Show diff") { Task { await workspace.loadDiff() } }.disabled(workspace.busy) }
-                            }
-                            Text(item.body.isEmpty ? "No description." : item.body).textSelection(.enabled)
-                            if !workspace.detail.isEmpty { ScrollView(.horizontal) { Text(workspace.detail).font(Theme.codeSmall).textSelection(.enabled) } }
-                            Divider()
-                            TextField("Add a comment", text: $comment, axis: .vertical).lineLimit(3...8).textFieldStyle(.workspace)
-                            Button("Post comment…") { confirmComment = true }.disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || workspace.busy)
-                        }.padding(16)
-                    }.frame(minWidth: 250)
-                } else { ContentUnavailableView("Choose an item", systemImage: "arrow.triangle.branch").frame(minWidth: 250) }
+                requestDetails
+                }
             }
         }.padding(16).background(Theme.canvas)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .task {
                 guard project.runtime == nil else { workspace.error = "Git Hosting uses local CLI accounts. For a remote project, use its host's terminal."; return }
                 if workspace.remote.isEmpty { await workspace.detect() }; await workspace.refresh()
             }
             .onChange(of: workspace.selectedID) { _, _ in workspace.detail = ""; comment = "" }
             .sheet(isPresented: $showsCreate) {
-                if let repo = workspace.repository { HostedItemEditor(repo: repo, kind: workspace.kind, service: workspace.service) { Task { await workspace.refresh() } } }
+                if let repo = workspace.repository { HostedItemEditor(repo: repo, kind: createKind, service: workspace.service) { Task { await workspace.refresh() } } }
             }
             .sheet(isPresented: $showsAccount, onDismiss: { token = ""; accountError = nil }) { account }
             .confirmationDialog("Post this comment to \(workspace.provider.rawValue)?", isPresented: $confirmComment) {
@@ -82,6 +77,35 @@ struct ProjectGitHostingView: View {
             .background(DebugViewMarker(name: "hosting-workspace"))
             #endif
     }
+    private var pagination: some View {
+        HStack {
+                        Button("Previous") { workspace.page -= 1; Task { await workspace.refresh() } }.disabled(workspace.page <= 1 || workspace.busy)
+                        Text("Page \(workspace.page)").font(.caption)
+                        Button("Next") { workspace.page += 1; Task { await workspace.refresh() } }.disabled(!workspace.hasMore || workspace.busy)
+                    }.padding(.bottom, 8)
+    }
+
+    @ViewBuilder private var requestDetails: some View {
+        if let item = workspace.selected {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(item.title).font(.headline).textSelection(.enabled)
+                    if let source = item.sourceBranch, let target = item.targetBranch { Text(source + " → " + target).font(.caption.monospaced()).textSelection(.enabled) }
+                    HStack {
+                        if let url = item.url { Link("Open on host", destination: url) }
+                        Button("Use in Chat") { Task { await model.useHostedItem(item, project: project) } }
+                        if item.kind == .pullRequest { Button("Show diff") { Task { await workspace.loadDiff() } }.buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).disabled(workspace.busy) }
+                    }
+                    Text(item.body.isEmpty ? "No description." : item.body).textSelection(.enabled)
+                    if !workspace.detail.isEmpty { ScrollView(.horizontal) { Text(workspace.detail).font(Theme.codeSmall).textSelection(.enabled) } }
+                    Divider()
+                    TextField("Add a comment", text: $comment, axis: .vertical).lineLimit(3...8).textFieldStyle(.workspace)
+                    Button("Post comment…") { confirmComment = true }.disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || workspace.busy)
+                }.padding(16)
+            }.frame(minWidth: 250)
+        } else { ContentUnavailableView("Choose an item", systemImage: "arrow.triangle.branch").frame(minWidth: 250) }
+    }
+
     private var provider: some View {
         WorkspaceChoicePicker(title: "Provider", selection: Binding(get: { workspace.provider }, set: { workspace.provider = $0; invalidateRepository() }), options: GitHostingProvider.allCases, label: \.rawValue).frame(maxWidth: 220)
     }

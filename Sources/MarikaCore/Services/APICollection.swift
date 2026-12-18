@@ -176,3 +176,21 @@ extension APICollection {
         return paths.isEmpty ? "JSON values match." : "Changed fields · " + paths.joined(separator: ", ")
     }
 }
+
+extension APIEndpoint {
+    /// Split the origin and encoded request target without sending anything.
+    public static func requestDraft(method: String, address: String) throws -> APIEndpoint {
+        guard var url = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = url.host, !host.isEmpty, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil, url.fragment == nil else {
+            throw AgentError.launchFailed("Enter a complete HTTP or HTTPS URL without credentials or a fragment.")
+        }
+        let path = url.percentEncodedPath.isEmpty ? "/" : url.percentEncodedPath
+        let query = url.percentEncodedQuery.map { "?" + $0 } ?? ""
+        url.scheme = url.scheme?.lowercased()
+        url.path = ""; url.query = nil
+        guard let origin = url.string else { throw AgentError.launchFailed("Invalid URL.") }
+        return APIEndpoint(name: method + " " + host + path, method: method, path: path + query,
+                           source: "", target: origin, manualID: UUID())
+    }
+}

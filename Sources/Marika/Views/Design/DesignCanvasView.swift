@@ -27,13 +27,27 @@ struct DesignCanvasView: View {
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { canvas.resize(to: $0) }
         .overlay {
-            if doc.nodes.isEmpty {
-                VStack(spacing: 6) {
-                    Text("Empty canvas").font(.title3.weight(.medium)).foregroundStyle(.secondary)
-                    Text("Pick a tool below and drag to draw, or ask your project chat to design it here.")
-                        .font(.callout).foregroundStyle(.tertiary).multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: 320).allowsHitTesting(false)
+            if doc.nodes.isEmpty && canvas.tool == .select {
+                VStack(spacing: 12) {
+                    Text("Start a design").font(.title3.weight(.medium)).allowsHitTesting(false)
+                    Text("Pick a drawing tool below, explore a template or map this project with an agent.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).allowsHitTesting(false)
+                    HStack {
+                        Button("Templates") { canvas.showsTemplates = true }
+                        Button("Import from code") { canvas.showsImport = true }
+                    }
+                    if let app = canvas.app, let project = app.project(id: canvas.projectID) {
+                        Button("Draft architecture in Chat") {
+                            Task {
+                                let prompt = "Inspect this project's source and draw its architecture in Marika Design. Keep existing elements and label any unverified components."
+                                if !(await app.prepareChat(prompt, in: project)) {
+                                    canvas.errorTitle = "Couldn't prepare a chat"
+                                    canvas.errorMessage = "Open the project and try again."
+                                }
+                            }
+                        }.buttonStyle(.link)
+                    }
+                }.frame(maxWidth: 320)
             }
         }
     }

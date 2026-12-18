@@ -63,6 +63,37 @@ struct GitHostingTests {
         #expect(page.items.isEmpty && page.hasMore)
     }
 
+    @Test func codeReviewCapturesAllGitLabDiffPagesAndRejectsOmissions() async throws {
+        let repo = try HostingRepository(remote: "https://gitlab.com/team/repo")
+        let item = try #require(HostingAPI.parse([["iid": 12, "title": "Review"]], repo: repo, kind: .pullRequest).first)
+        let service = GitHostingService(root: URL(fileURLWithPath: "/tmp"), environment: [:]) { _, request, diff in
+            #expect(diff && request.method == "GET")
+            let indices = request.path.hasSuffix("&page=1") ? 1...100 : 101...101
+            let files: [JSONValue] = indices.map {
+                let path = JSONValue.string("file-\($0).txt")
+                return ["old_path": path, "new_path": path, "diff": "@@ -1 +1 @@\n-before\n+after"]
+            }
+            return try JSONValue.array(files).serialized()
+        }
+        let patch = try await service.codeReviewDiff(repo, item: item)
+        #expect(try CodeReviewSnapshot(patch: patch).files == 101)
+        let omitted = GitHostingService(root: URL(fileURLWithPath: "/tmp"), environment: [:]) { _, _, _ in
+            try JSONValue.array([["old_path": "large.txt", "new_path": "large.txt", "diff": "", "too_large": true]]).serialized()
+        }
+        await #expect(throws: AgentError.self) { try await omitted.codeReviewDiff(repo, item: item) }
+    }
+
+    @Test func draftResolvesAnExactPullRequestNumberOnTheRepositoryHost() async throws {
+        let repo = try HostingRepository(remote: "https://gitlab.com/team/repo")
+        let service = GitHostingService(root: URL(fileURLWithPath: "/tmp"), environment: [:]) { target, request, diff in
+            #expect(target == repo && request.method == "GET" && !diff)
+            #expect(request.path.hasSuffix("/merge_requests/871"))
+            return try JSONValue.object(["iid": 871, "id": 1500, "title": "Fix retries"]).serialized()
+        }
+        let requested = try await service.pullRequest(repo, number: 871)
+        #expect(requested.number == 871 && requested.title == "Fix retries")
+    }
+
     @Test func draftPublicationChecksThatHostedBranchesMatchThePreview() async throws {
         let repo = try HostingRepository(remote: "https://github.com/team/repo")
         let branch = PullRequestBranch(origin: "https://github.com/team/repo", source: "fix/ticket", target: "main",

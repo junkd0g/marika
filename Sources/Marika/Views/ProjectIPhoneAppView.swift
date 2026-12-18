@@ -19,10 +19,20 @@ struct ProjectIPhoneAppView: View {
             } else {
                 if let error = workspace.error { Text(error).font(.callout).foregroundStyle(Theme.attention).textSelection(.enabled) }
                 if workspace.projects.isEmpty {
-                    ContentUnavailableView("Start a native iPhone app", systemImage: "iphone.gen3",
-                        description: Text("Create a SwiftUI app with an Xcode project, local data, model tests and a UI test. Or open a folder containing an existing Xcode project."))
-                    Button("Create SwiftUI app…") { showsCreate = true }.buttonStyle(.borderedProminent)
-                        .frame(maxWidth: .infinity).disabled(workspace.refreshing)
+                    VStack(spacing: 16) {
+                        Spacer()
+                        if workspace.refreshing {
+                            ProgressView("Looking for Xcode projects…")
+                        } else {
+                            Image(systemName: "iphone.gen3").font(.largeTitle).foregroundStyle(Theme.action)
+                            Text("Start a native iPhone app").font(.title2.bold())
+                            Text("Generate a SwiftUI project with local data, model tests and a UI test in " + project.editorURL.lastPathComponent + ".")
+                                .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 390)
+                            Button("Create SwiftUI app…") { showsCreate = true }.buttonStyle(WorkspaceButtonStyle(kind: .primary))
+                            Button("Open existing project folder…") { model.chooseProject() }.buttonStyle(WorkspaceButtonStyle(kind: .quiet))
+                        }
+                        Spacer()
+                    }.frame(maxWidth: .infinity)
                 } else {
                     WorkspaceChoicePicker(title: "Project", selection: $workspace.settings.projectPath, options: workspace.projects.map(\.path)) { $0 }.disabled(workspace.busy || workspace.refreshing)
                     ViewThatFits(in: .horizontal) {
@@ -70,7 +80,7 @@ struct ProjectIPhoneAppView: View {
                     Text("Simulator builds need no signing account.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.padding(20).background(Theme.canvas)
+        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Theme.canvas)
             .task { if project.runtime == nil { await workspace.refresh() } }
             .onChange(of: workspace.settings) { _, value in model.updateProject(project.id) { $0.iPhoneApp = value } }
             .onChange(of: workspace.settings.projectPath) { _, _ in Task { do { try await workspace.loadSchemes() } catch { workspace.error = error.localizedDescription } } }
@@ -83,9 +93,11 @@ struct ProjectIPhoneAppView: View {
     private var heading: some View { VStack(alignment: .leading, spacing: 3) { Text("iPhone App").font(.title2.bold()); Text("Native Swift · SwiftUI · Xcode").foregroundStyle(.secondary) } }
     private var controls: some View {
         HStack {
-            Button("New app…") { showsCreate = true }.disabled(workspace.busy || project.runtime != nil)
-            Button("Open in Xcode") { NSWorkspace.shared.open(project.editorURL.appendingPathComponent(workspace.settings.projectPath)) }
-                .disabled(workspace.settings.projectPath.isEmpty)
+            if !workspace.projects.isEmpty {
+                Button("New app…") { showsCreate = true }.disabled(workspace.busy || project.runtime != nil)
+                Button("Open in Xcode") { NSWorkspace.shared.open(project.editorURL.appendingPathComponent(workspace.settings.projectPath)) }
+                    .disabled(workspace.settings.projectPath.isEmpty)
+            }
             Button { Task { await workspace.refresh() } } label: { Image(systemName: "arrow.clockwise") }.disabled(workspace.busy || workspace.refreshing)
         }
     }

@@ -147,12 +147,14 @@ public struct TranscriptItem: Codable, Equatable, Sendable, Identifiable {
     public var date: Date
     public var parentToolID: String?
     public var content: Content
+    public var fileReferences: [String]?
 
-    public init(id: String, date: Date = Date(), parentToolID: String? = nil, content: Content) {
+    public init(id: String, date: Date = Date(), parentToolID: String? = nil, content: Content, fileReferences: [String]? = nil) {
         self.id = id
         self.date = date
         self.parentToolID = parentToolID
         self.content = content
+        self.fileReferences = fileReferences
     }
 
     public var tool: ToolCall? {

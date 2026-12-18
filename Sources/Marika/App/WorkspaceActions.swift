@@ -14,7 +14,7 @@ extension AppModel {
     }
 
     var commandPanel: ProjectPanel? {
-        guard !showsWelcome, selectedSpace.section == .projects else { return nil }
+        guard landingPage == nil, !showsWelcome, selectedSpace.section == .projects else { return nil }
         guard let id = selectedSession?.projectID else { return nil }
         let primary = projectTabs[id] ?? .conversation
         if let focused = focusedPanels[id], focused == primary || focused == layout(for: id).secondary { return focused }
@@ -50,7 +50,7 @@ extension AppModel {
         case .devices: _ = devices(for: project)
         case .iphone: _ = iPhoneApp(for: project)
         case .hosting: _ = hosting(for: project)
-        case .conversation, .changes, .agents, .stats, .pipelines, .api, .research, .workflows: break
+        case .conversation, .changes, .review, .agents, .stats, .pipelines, .api, .research, .workflows: break
         }
     }
 
@@ -140,6 +140,7 @@ extension AppModel {
         openSpaceSection(.projects)
         var saved = layout(for: project.id)
         saved.openTab(tab)
+        if let tool = WorkspaceTool.find(tab.rawValue) { rememberTool(tool) }
         updateLayout(saved, for: project.id)
         selectProjectTab(tab)
     }
@@ -206,6 +207,7 @@ extension AppModel {
         let runner = projectRuntimeTools[project.id]?.pipeline ?? ProjectPipelineRunner()
         runtimeTools(for: project.id).pipeline = runner
         runner.onFinish = { [weak owner = sharedModel] result in
+            owner?.notify(title: "Pipeline · " + result.status, body: result.title, projectID: project.id, eventID: result.id.uuidString)
             owner?.updateProject(project.id) { current in
                 current.pipelineRuns = Array(((current.pipelineRuns ?? []) + [result]).suffix(12))
             }

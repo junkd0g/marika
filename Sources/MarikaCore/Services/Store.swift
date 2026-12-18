@@ -57,6 +57,39 @@ public actor Store {
     public func loadTranscript(_ id: UUID) throws -> [TranscriptItem] { try read(transcriptURL(id), default: []) }
     public func saveTranscript(_ items: [TranscriptItem], for id: UUID) throws { try write(items, to: transcriptURL(id)) }
 
+    private func codeReviewURL(_ id: UUID, projectID: UUID) -> URL {
+        root.appendingPathComponent("code-reviews", isDirectory: true)
+            .appendingPathComponent(projectID.uuidString, isDirectory: true).appendingPathComponent(id.uuidString + ".json")
+    }
+
+    public func saveCodeReviewSnapshot(_ snapshot: CodeReviewSnapshot, id: UUID, projectID: UUID) throws {
+        let url = codeReviewURL(id, projectID: projectID)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try encoder.encode(snapshot).write(to: url, options: .atomic)
+    }
+
+    public func loadCodeReviewSnapshot(_ id: UUID, projectID: UUID) throws -> CodeReviewSnapshot {
+        try decoder.decode(CodeReviewSnapshot.self, from: Data(contentsOf: codeReviewURL(id, projectID: projectID)))
+    }
+
+    public func validateCodeReviewReport(_ input: JSONValue, id: UUID, projectID: UUID) throws -> CodeReviewReport {
+        try CodeReviewReport(json: input, snapshot: loadCodeReviewSnapshot(id, projectID: projectID))
+    }
+
+    public func codeReviewEvidence(_ finding: CodeReviewFinding, id: UUID, projectID: UUID) throws -> CodeReviewEvidence? {
+        try finding.evidence(in: loadCodeReviewSnapshot(id, projectID: projectID))
+    }
+
+    public func deleteCodeReviewSnapshot(_ id: UUID, projectID: UUID) {
+        try? FileManager.default.removeItem(at: codeReviewURL(id, projectID: projectID))
+    }
+
+    public func deleteCodeReviewSnapshots(projectID: UUID) {
+        let directory = codeReviewURL(UUID(), projectID: projectID).deletingLastPathComponent()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
     /// Build local history off the main actor, preferring unsaved live results. No provider calls.
     public func usageHistory(in workspace: Workspace, liveTranscripts: [UUID: [TranscriptItem]] = [:]) async throws -> UsageHistory {
         var history = UsageHistory()

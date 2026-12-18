@@ -5,6 +5,7 @@ extension AppModel {
     func openSpaceSection(_ section: SpaceSection) {
         guard isReady else { return }
         setSpaceSection(section, in: selectedSpace.id)
+        if let tool = WorkspaceTool.find(section.rawValue) { rememberTool(tool) }
         showsWelcome = false
     }
     func note(_ id: UUID, in spaceID: UUID) -> SpaceNote? { workspace.spaces.first { $0.id == spaceID }?.notes.first { $0.id == id } }

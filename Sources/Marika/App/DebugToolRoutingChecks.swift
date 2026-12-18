@@ -12,6 +12,8 @@ enum DebugToolRoutingChecks {
         }
         let fixture = Fixture(model: model, caller: caller, project: project)
         try await fixture.authorization(other: other)
+        try await fixture.codeReviewProposal()
+        try await fixture.codeReviewSnapshot()
         try await fixture.knowledge()
         try await fixture.pinnedContext(other: other)
         try await fixture.publishers()
@@ -50,6 +52,67 @@ enum DebugToolRoutingChecks {
             }
         }
 
+        func codeReviewSnapshot() async throws {
+            let request: JSONValue = ["name": "project_get_code_review", "arguments": ["page": 1]]
+            let patch = "diff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -0,0 +1 @@\n+fixture\n"
+            let snapshot = try CodeReviewSnapshot(patch: patch)
+            let run = try CodeReviewRun(source: .workingChanges, target: "Fixture", repositoryPath: project.path, snapshot: snapshot,
+                                        instructions: "", rules: [], reviewers: [CodeReviewReviewer(provider: caller.agent)])
+            let id = run.assignments[0].id
+            var reviewer = SessionMeta(id: id, projectID: project.id, agent: caller.agent, agentTask: AgentTask(prompt: "Review"))
+            reviewer.agentTask?.codeReviewRunID = run.id
+            try await model.store.saveCodeReviewSnapshot(snapshot, id: run.id, projectID: project.id)
+            model.updateProject(project.id) { $0.codeReviewRuns = [run] }
+            model.editSpaceContent { $0.sessions.append(reviewer) }
+
+            let unauthorized = await model.performAgentTool(request, callerID: caller.id, projectID: project.id)
+            try expect(unauthorized["isError"]?.bool == true, "another chat could read the review snapshot")
+            let response = await model.performAgentTool(request, callerID: id, projectID: project.id)
+            let body = response["content"]?[0]?["text"]?.string ?? ""
+            try expect(try JSONValue(parsing: Data(body.utf8))["patch"]?.string == patch, "the reviewer failed to read its exact patch")
+            let write = await model.performAgentTool(["name": "project_create_ticket", "arguments": ["title": "Fixture"]],
+                                                     callerID: id, projectID: project.id)
+            try expect(write["isError"]?.bool == true, "a review chat could create a ticket")
+
+            let finding: JSONValue = [
+                "title": "Handle a failed result", "severity": "high", "path": "file", "line": 1, "side": "after",
+                "evidence": "fixture", "impact": "A failed operation can be displayed as successful.",
+                "action": "Keep failure and success in separate result states."
+            ]
+            let report: JSONValue = ["name": "project_publish_code_review", "arguments": [
+                "report": ["summary": "Reviewed the new result handling.", "findings": [finding]]
+            ]]
+            let denied = await model.performAgentTool(report, callerID: caller.id, projectID: project.id)
+            try expect(denied["isError"]?.bool == true, "another chat could publish a review report")
+            let published = await model.performAgentTool(report, callerID: id, projectID: project.id)
+            try expect(published["isError"]?.bool != true, "the reviewer could not publish findings")
+            let current = model.project(id: project.id)?.codeReviewRuns?.first(where: { $0.id == run.id })
+            try expect(current?.assignments.first?.report?.findings.first?.title == "Handle a failed result",
+                       "the report was not saved to the assigned reviewer")
+        }
+
+        func codeReviewProposal() async throws {
+            let context = try await success("project_get_code_review_setup")
+            try expect(try JSONValue(parsing: Data(context.utf8))["repository"]?.string == project.url.lastPathComponent,
+                       "the review setup missed the caller's repository")
+            let invalid = await call("project_propose_code_review", ["draft": ["title": "Unknown rule", "projectRuleIDs": [.string(UUID().uuidString)]]])
+            try expect(invalid["isError"]?.bool == true, "the draft accepted an unknown rule")
+            let original = try await success("project_propose_code_review", ["draft": ["title": "First draft"]])
+            let revised = try await success("project_propose_code_review", ["draft": [
+                "title": "Review reliability", "source": "Working changes", "instructions": "Check the changed failure paths.",
+                "reviewers": [["provider": .string(caller.agent.rawValue), "focus": "Error handling"]],
+                "rules": [["name": "Retry failures", "instructions": "Check the retry path.", "saveToProject": true]]
+            ]])
+            let draftID = try JSONValue(parsing: Data(revised.utf8))["id"]?.string
+            guard let current = model.project(id: project.id), let draft = current.codeReviewDrafts?.first else {
+                throw DesignToolError("Missing review proposal")
+            }
+            try expect(original != revised && current.codeReviewDrafts?.count == 1 && draft.id.uuidString == draftID,
+                       "a follow-up did not replace the chat's earlier draft")
+            try expect(draft.rules.first?.saveToProject == true && current.codeReviewRules == nil && current.codeReviewRuns == nil,
+                       "the proposal saved a project rule or started a review without approval")
+        }
+
         func pinnedContext(other: Project) async throws {
             try model.pinFile("README.md", root: other.url, projectID: other.id)
             try model.pinFile("README.md", root: other.url, projectID: other.id)
@@ -63,7 +126,8 @@ enum DebugToolRoutingChecks {
             let read = try await success("space_pinned_context", args)
             try expect(try JSONValue(parsing: Data(read.utf8))["content"]?.string == updated, "pin did not return current file contents")
             try await model.usePinnedFileInChat(pin)
-            try expect(model.controllers[caller.id]?.draft.contains(updated) == true, "pin was not added to the chat draft")
+            try expect(model.controllers[caller.id]?.draftFiles.contains(where: { $0.text == updated }) == true,
+                       "pin was not added to the chat draft")
             let destination = ProjectSpace(name: "Other Space")
             model.editSpaceContent { workspace in
                 workspace.spaces.append(destination)

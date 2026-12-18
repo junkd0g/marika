@@ -31,10 +31,29 @@ struct ProjectChangesView: View {
                 Text(project.editorURL.lastPathComponent).font(.caption).foregroundStyle(.secondary)
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
+                if repositoryReady {
+                Button("New code review…") { model.switchPanel(.review) }.disabled(project.runtime != nil)
                 Button("History & branches") { showsHistory = true }.disabled(!repositoryReady)
+                }
                 Button("Refresh") { Task { await refresh() } }
-                Button("Terminal") { model.openTerminal() }
-            }.padding(16)
+                if repositoryReady { Button("Terminal") { model.openTerminal() } }
+            }.buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true)).padding(16)
+            if !repositoryReady {
+                Divider()
+                if let error {
+                    ContentUnavailableView {
+                        Label("Git repository unavailable", systemImage: "arrow.triangle.branch")
+                    } description: {
+                        Text(error).textSelection(.enabled)
+                    } actions: {
+                        if project.runtime == nil {
+                            Button("Choose repository…", systemImage: "folder") { model.attachRepository(to: project) }
+                                .buttonStyle(WorkspaceButtonStyle(kind: .primary))
+                        }
+                        Button("Open terminal", systemImage: "terminal") { model.openTerminal() }.buttonStyle(WorkspaceButtonStyle())
+                    }
+                } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            } else {
             if let error { Text(error).font(.caption).foregroundStyle(didFail ? .red : .secondary).textSelection(.enabled).padding(.horizontal) }
             if let pullRequestURL { Link("Open pull request", destination: pullRequestURL).padding(.horizontal) }
             HStack(alignment: .top, spacing: 0) {
@@ -97,7 +116,8 @@ struct ProjectChangesView: View {
                     .disabled(commitMessage.isEmpty || !changes.contains(where: \.staged))
                 Button("Push…") { confirmPush = true }
                 Button("Pull requests…") { model.switchPanel(.hosting) }
-            }.padding(12).disabled(!repositoryReady)
+            }.buttonStyle(WorkspaceButtonStyle(compact: true)).textFieldStyle(.workspace).padding(12)
+            }
         }.disabled(busy)
         .task(id: project.editorURL) { selected = nil; patch = nil; repository = RepositoryActions(root: project.editorURL, environment: model.gitEnvironment, runtime: project.runtime); await refresh() }
         .task(id: selected) { await load() }
