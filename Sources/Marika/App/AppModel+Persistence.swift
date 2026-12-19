@@ -86,6 +86,7 @@ extension AppModel {
     @discardableResult
     func shutdown(saveChanges: Bool = true) async -> Bool {
         pocket.stop()
+        remoteSpaces.host.stop()
         isShuttingDown = true
         workflowServer?.stop(); workflowServer = nil
         let workflows = Array(workflowTasks.values)

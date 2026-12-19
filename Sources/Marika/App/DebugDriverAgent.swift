@@ -114,7 +114,8 @@
                 try await testMCPOAuth(step, model)
             case "agentsMock":
                 let seconds = step["seconds"]?.double ?? 1
-                model.agentFactoryOverride = { _ in DebugTaskAgent(seconds: seconds) }
+                let reportsSteps = step["reportsSteps"]?.bool ?? false
+                model.agentFactoryOverride = { _ in DebugTaskAgent(seconds: seconds, reportsSteps: reportsSteps) }
             case "usageAccountsFixture":
                 let active = Set((step["agents"]?.array ?? []).compactMap { $0.string.flatMap(AgentKind.init(rawValue:)) })
                 model.agentStatusOverride = Dictionary(uniqueKeysWithValues: AgentKind.availableProviders.map { agent in

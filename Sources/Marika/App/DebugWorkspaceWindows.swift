@@ -122,6 +122,8 @@ extension DebugDriver {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
             try await pause(0.2)
+        }
+        if window.styleMask.contains(.fullScreen) != enabled {
             let transition = WindowTransition()
             let event = enabled ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification
             let observer = NotificationCenter.default.addObserver(forName: event, object: window, queue: .main) { _ in
@@ -130,7 +132,9 @@ extension DebugDriver {
             defer { NotificationCenter.default.removeObserver(observer) }
             window.toggleFullScreen(nil)
             for _ in 0..<140 where !transition.finished { try await pause(0.05) }
-            guard transition.finished else { throw DriverError("Full-screen transition did not finish") }
+            guard transition.finished else {
+                throw DriverError("Window \(window.windowNumber) did not \(enabled ? "enter" : "exit") full screen")
+            }
         }
         guard window.styleMask.contains(.fullScreen) == enabled else { throw DriverError("Full-screen transition failed") }
         try await pause(0.2)
@@ -142,7 +146,7 @@ extension DebugDriver {
         guard primary.fullScreenTopInset > 0, let root = main.contentView else {
             throw DriverError("The full-screen workspace did not reserve room for the system menu bar")
         }
-        for name in ["space-create", "space-options", "window-exit-full-screen", "window-close-full-screen"] {
+        for name in ["space-create", "space-options"] {
             guard let control = marker(in: root, named: name),
                   control.convert(control.bounds, to: root).maxY <= root.bounds.maxY - primary.fullScreenTopInset else {
                 throw DriverError("The system menu-bar area overlaps " + name)
@@ -160,8 +164,15 @@ extension DebugDriver {
               secondary.selectedSpace.id == primary.selectedSpace.id else {
             throw DriverError("New Window from full screen did not open the current Space independently")
         }
+        // Opening and resizing a window can leave a Space transition in progress.
+        try await pause(0.65)
+        log("Entering full screen in the new workspace window")
         try await setFullScreen(in: side, enabled: true)
-        try await run(["op": "clickMarker", "name": "window-exit-full-screen"], secondary)
+        let exit = try workspaceMenuItem("Exit Full Screen", in: "Window")
+        guard exit.keyEquivalent == "f", exit.keyEquivalentModifierMask == [.control, .command] else {
+            throw DriverError("Exit Full Screen must use Control-Command-F")
+        }
+        try performWorkspaceMenuItem(exit)
         for _ in 0..<140 where side.styleMask.contains(.fullScreen) || secondary.fullScreenTopInset > 0 {
             try await pause(0.05)
         }
@@ -173,15 +184,14 @@ extension DebugDriver {
         side.setContentSize(NSSize(width: originalWidth > 1030 ? 980 : 1080, height: 650))
         guard abs(side.frame.width - originalWidth) > 10 else { throw DriverError("The secondary window would not resize") }
 
+        try await pause(0.65)
+        log("Re-entering full screen after restoring and resizing the window")
         try await setFullScreen(in: side, enabled: true)
         let close = try workspaceMenuItem("Close Window", in: "File")
         guard close.keyEquivalent == "w", close.keyEquivalentModifierMask == .command else {
             throw DriverError("Close Window must use Command-W")
         }
-        guard let content = side.contentView, let closeControl = marker(in: content, named: "window-close-full-screen") else {
-            throw DriverError("The second full-screen window did not provide a close button")
-        }
-        try await click(closeControl, in: side)
+        try performWorkspaceMenuItem(close)
         for _ in 0..<140 where side.isVisible { try await pause(0.05) }
         guard !side.isVisible, primary.windows.models.count == 1, main.styleMask.contains(.fullScreen) else {
             throw DriverError("Closing the full-screen secondary window did not preserve the original window")

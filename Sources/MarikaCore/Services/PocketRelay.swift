@@ -180,7 +180,7 @@ public actor PocketRelayHost {
                     if ["pair", "send", "newChat", "stop", "approval"].contains(request.operation), try await !replayStore.claim(frame.id) {
                         response = PocketResponse(error: "This request was already handled. Refresh the conversation before trying again.")
                     } else { response = await handler(request) }
-                    try await reply(response, frame: frame, socket: current)
+                    try await reply(response, frame: frame, socket: current, cache: request.operation != "remoteSpaceFrame")
                 }
             } catch { cancelWatchers(); status(false); socket?.cancel(with: .goingAway, reason: nil); socket = nil }
             do { try await Task.sleep(for: .seconds(delay)) } catch { break }
@@ -197,11 +197,13 @@ public actor PocketRelayHost {
         do { try await reply(response, frame: frame, socket: current) }
         catch { current.cancel(with: .goingAway, reason: nil) }
     }
-    private func reply(_ response: PocketResponse, frame: PocketRelayFrame, socket: URLSessionWebSocketTask) async throws {
+    private func reply(_ response: PocketResponse, frame: PocketRelayFrame, socket: URLSessionWebSocketTask, cache: Bool = true) async throws {
         let sealed = try PocketRelayCrypto.seal(response, id: frame.id, kind: "response", configuration: configuration)
         let encoded = try JSONEncoder().encode(sealed)
-        if replies.count >= 256 { replies.removeAll() }
-        replies[frame.id] = encoded
+        if cache {
+            if replies.count >= 256 { replies.removeAll() }
+            replies[frame.id] = encoded
+        }
         try await socket.send(.data(encoded))
     }
     private func ping(_ socket: URLSessionWebSocketTask) async throws {

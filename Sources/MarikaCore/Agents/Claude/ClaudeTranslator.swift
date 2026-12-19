@@ -31,9 +31,11 @@ struct ClaudeTranslator {
     private var lastMessageID = "message"
     private var syntheticID = 0
     private var sawTextThisTurn = false
+    private var plan: ClaudePlanTracker
 
-    init(workingDirectory: String) {
+    init(workingDirectory: String, savedPlan: [TodoItem] = []) {
         self.workingDirectory = workingDirectory
+        plan = ClaudePlanTracker(savedPlan: savedPlan)
     }
 
     mutating func translate(_ frame: JSONValue) -> [AgentEvent] {
@@ -120,9 +122,7 @@ struct ClaudeTranslator {
                 guard let id = block["id"]?.string, let name = block["name"]?.string else { continue }
                 let input = block["input"] ?? .object([:])
                 events.append(.tool(toolCall(id: id, name: name, input: input, parent: parent)))
-                if name == "TodoWrite", let todos = input["todos"]?.array {
-                    events.append(.todosUpdated(todos.compactMap(Self.todoItem)))
-                }
+                if parent == nil { plan.started(id: id, name: name, input: input) }
             default:
                 break
             }
@@ -143,17 +143,6 @@ struct ClaudeTranslator {
         return ToolCall(
             id: id, name: name, kind: description.kind, title: description.title, detail: description.detail,
             input: input, parentID: parent)
-    }
-
-    private static func todoItem(_ value: JSONValue) -> TodoItem? {
-        guard let text = value["content"]?.string else { return nil }
-        let status: TodoItem.Status =
-            switch value["status"]?.string {
-            case "completed": .completed
-            case "in_progress": .inProgress
-            default: .pending
-            }
-        return TodoItem(text: text, status: status)
     }
 
     // MARK: Tool results
@@ -178,6 +167,9 @@ struct ClaudeTranslator {
                 }
             let diff = isError ? [] : diff(from: structured)
             events.append(.toolFinished(id: id, output: output, status: status, diff: diff))
+            if let steps = plan.finished(id: id, status: status, result: blocks.count == 1 ? structured : nil, output: output) {
+                events.append(.todosUpdated(steps))
+            }
             if !diff.isEmpty { events.append(.filesChanged) }
         }
         return events
@@ -304,6 +296,7 @@ struct ClaudeTranslator {
         events.append(.phaseChanged(.idle))
         sawTextThisTurn = false
         openBlocks.removeAll()
+        plan.clearPendingCalls()
         return events
     }
 

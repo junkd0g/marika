@@ -59,6 +59,7 @@ struct WorkspaceHeader: View {
                         }
                         Button("Command Palette…") { model.showsCommandPalette = true }
                         Button("Launch Agent…", action: launchAgent)
+                        FullScreenWindowActions()
                     } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("Project actions").help("Project actions, repositories and settings")

@@ -7,6 +7,8 @@
     extension DebugDriver {
         static func runInterfaceStep(_ step: JSONValue, _ model: AppModel) async throws -> Bool {
             switch step["op"]?.string {
+            case "remoteSpaceTest":
+                try await testRemoteSpace(model)
             case "workspaceWindows":
                 try await checkWorkspaceWindows(model, directory: step["directory"]?.string)
             case "pocketCheck":

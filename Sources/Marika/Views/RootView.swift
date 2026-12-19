@@ -14,9 +14,6 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            if model.fullScreenTopInset > 0 {
-                fullScreenWindowControls
-            }
             if let message = model.storageError ?? model.storageRecoveryNotice {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.attention)
@@ -52,6 +49,7 @@ struct RootView: View {
             .toolbar(removing: .sidebarToggle)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
+        .padding(.top, model.fullScreenTopInset)
         .font(.system(size: 12))
         .controlSize(.small)
         .tint(Theme.ink)
@@ -61,7 +59,7 @@ struct RootView: View {
             if needsRepair { model.restoreWindowSelection() }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard !model.workspaceLoadFailed else { return false }
+            guard !model.workspaceLoadFailed, model.selectedRemoteSpaceID == nil else { return false }
             let folders = urls.filter { $0.hasDirectoryPath }
             folders.forEach(model.addProject(at:))
             return !folders.isEmpty
@@ -103,6 +101,9 @@ struct RootView: View {
                 movingProject: request.projectID.flatMap(model.project(id:))?.name)
                 .environment(model)
         }
+        .sheet(item: $model.remoteSpaceSheet) { request in
+            RemoteSpaceSetupView(sheet: request).environment(model)
+        }
         .sheet(item: Binding(
             get: { model.previewProjectID.flatMap(model.project(id:)) },
             set: { if $0 == nil { model.previewProjectID = nil } }
@@ -123,36 +124,12 @@ struct RootView: View {
         #endif
     }
 
-    private var fullScreenWindowControls: some View {
-        HStack(spacing: 4) {
-            Spacer()
-            Button {
-                model.windows.window(for: model.windowID)?.toggleFullScreen(nil)
-            } label: {
-                Label("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left")
-            }
-            .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
-            .help("Return to a resizable window (⌃⌘F)")
-            .background(SpaceContentMarker(name: "window-exit-full-screen"))
-            Button {
-                if let window = model.windows.window(for: model.windowID) { model.windows.close(window) }
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
-            .accessibilityLabel("Close Window")
-            .help("Close Window (⌘W)")
-            .background(SpaceContentMarker(name: "window-close-full-screen"))
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, model.fullScreenTopInset)
-        .padding(.bottom, 4)
-        .background(Theme.chrome)
-        .overlay(alignment: .bottom) { Divider() }
-    }
-
     @ViewBuilder private var workspaceDetail: some View {
-        if model.workspaceLoadFailed {
+        if let hosted = model.hostedSpaceID, !model.workspace.spaces.contains(where: { $0.id == hosted }) {
+            ContentUnavailableView("The shared Space is unavailable", systemImage: "display")
+        } else if let remote = model.remoteSpaces.connections.first(where: { $0.id == model.selectedRemoteSpaceID }) {
+            RemoteSpaceView(connection: remote).id(remote.id).workspaceInset().padding(.top, 10)
+        } else if model.workspaceLoadFailed {
             ContentUnavailableView {
                 Label("Couldn't load your workspace", systemImage: "externaldrive.badge.exclamationmark")
             } description: {
@@ -383,6 +360,11 @@ struct SessionView: View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 560
             VStack(spacing: 0) {
+                if let usage = session.context, usage.maxTokens > 0 {
+                    ConversationContextUsage(usage: usage)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, 16).padding(.vertical, 6)
+                }
                 if !session.hasStarted { Spacer(minLength: 12) }
                 Group {
                     if session.hasStarted {
@@ -398,9 +380,6 @@ struct SessionView: View {
                         ApprovalPanel(request: approval, session: session)
                             .id(approval.id)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                    if !session.todos.isEmpty, session.isBusy {
-                        TodoStrip(todos: session.todos)
                     }
                     if session.hasStarted, agentNeedsAttention {
                         AgentStatusLine(agent: session.meta.agent)

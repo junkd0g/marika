@@ -9,6 +9,7 @@ final class AppModel {
     typealias ProjectTab = ProjectPanel
     var updates: AppUpdates { shared.updates }
     var pocket: PocketWorkspace { shared.pocket }
+    var remoteSpaces: RemoteSpaces { shared.remoteSpaces }
     var signIns: [AgentKind: AgentSignIn] { shared.signIns }
 
     var folderAccess: ProjectFolderAccess { shared.folderAccess }
@@ -62,8 +63,20 @@ final class AppModel {
         set { shared.storageRecoveryNotice = newValue }
     }
 
+    private var windowSessionID: UUID?
     var selectedSessionID: UUID? {
-        didSet {
+        get {
+            if let hostedSpaceID, let id = windowSessionID,
+               workspace.sessions.first(where: { $0.id == id }).flatMap(project(for:))?.spaceID != hostedSpaceID {
+                return nil
+            }
+            return windowSessionID
+        }
+        set {
+            if let hostedSpaceID, let id = newValue,
+               workspace.sessions.first(where: { $0.id == id }).flatMap(project(for:))?.spaceID != hostedSpaceID { return }
+            let oldValue = windowSessionID
+            windowSessionID = newValue
             if let project = selectedSession.flatMap(project(for:)), let spaceID = project.spaceID {
                 windowSpaceID = spaceID
                 windowProjects[spaceID] = project.id
@@ -83,6 +96,8 @@ final class AppModel {
     var spaceEditor: SpaceEditorRequest?
     var fullScreenTopInset: CGFloat = 0
     var showsProjectSidebar = true
+    var selectedRemoteSpaceID: UUID?
+    var remoteSpaceSheet: RemoteSpaceSheet?
     var showsInspector = false {
         didSet {
             if let id = selectedSession?.projectID {
@@ -421,7 +436,9 @@ final class AppModel {
     }
 
     func openAgentChat(_ id: UUID) {
-        guard let meta = workspace.sessions.first(where: { $0.id == id }) else { return }
+        guard let meta = workspace.sessions.first(where: { $0.id == id }),
+              hostedSpaceID == nil || project(for: meta)?.spaceID == hostedSpaceID else { return }
+        selectedRemoteSpaceID = nil
         showsWelcome = false
         presentProjectSpace(project(for: meta)?.spaceID)
         chatHistoryFocus = nil
@@ -443,6 +460,7 @@ final class AppModel {
     @ObservationIgnored private let shared: MarikaSharedState
     @ObservationIgnored private let primaryModel: AppModel?
     let windowOriginSpaceID: UUID?
+    let hostedSpaceID: UUID?
     let windowID = UUID()
     var sharedModel: AppModel { primaryModel ?? self }
     var isPrimaryWindow: Bool { primaryModel == nil }
@@ -452,12 +470,14 @@ final class AppModel {
         self.shared = MarikaSharedState(store: store, pocketScope: pocketScope)
         self.primaryModel = nil
         self.windowOriginSpaceID = nil
+        self.hostedSpaceID = nil
     }
 
-    init(window source: AppModel, spaceID: UUID?) {
+    init(window source: AppModel, spaceID: UUID?, hostedSpaceID: UUID? = nil) {
         shared = source.shared
         primaryModel = source.sharedModel
         windowOriginSpaceID = spaceID ?? source.selectedSpace.id
+        self.hostedSpaceID = hostedSpaceID
         windowSpaceID = source.selectedSpace.id
         windowSections = Dictionary(uniqueKeysWithValues: workspace.spaces.map { ($0.id, source.section(in: $0)) })
         windowLayouts = Dictionary(uniqueKeysWithValues: workspace.projects.map { ($0.id, source.layout(for: $0.id)) })
@@ -504,6 +524,7 @@ final class AppModel {
 
     func bootstrap(headless: Bool = false) async {
         guard !isReady else { return }
+        if !headless { remoteSpaces.load() }
         do {
             workspace = try await store.loadWorkspace()
             workspaceLoadFailed = false
@@ -714,7 +735,8 @@ final class AppModel {
     func section(in space: ProjectSpace) -> SpaceSection { windowSections[space.id] ?? space.section }
 
     func selectSpace(_ id: UUID) {
-        guard workspace.spaces.contains(where: { $0.id == id }) else { return }
+        guard (hostedSpaceID == nil || hostedSpaceID == id), workspace.spaces.contains(where: { $0.id == id }) else { return }
+        selectedRemoteSpaceID = nil
         landingPage = nil
         ticketFilterID = nil
         windowSpaceID = id
@@ -744,7 +766,7 @@ final class AppModel {
     }
 
     func showSpaceEditor(_ id: UUID? = nil, movingProjectID: UUID? = nil) {
-        guard isReady, !workspaceLoadFailed, spaceEditor == nil else { return }
+        guard hostedSpaceID == nil, isReady, !workspaceLoadFailed, spaceEditor == nil else { return }
         spaceEditor = SpaceEditorRequest(spaceID: id, projectID: movingProjectID)
     }
 
@@ -794,7 +816,7 @@ final class AppModel {
     }
 
     func project(id: UUID) -> Project? {
-        workspace.projects.first { $0.id == id }
+        workspace.projects.first { $0.id == id && (hostedSpaceID == nil || $0.spaceID == hostedSpaceID) }
     }
 
     func project(for session: SessionMeta) -> Project? {
@@ -1088,6 +1110,7 @@ final class AppModel {
         var launch = AgentLaunch(
             executable: executable, environment: environment, workingDirectory: workingDirectory,
             conversationID: meta.conversationID, settings: meta.settings, browser: browserConfig)
+        if meta.conversationID != nil { launch.savedPlan = meta.taskPlan ?? [] }
         if meta.agent == .gemini, meta.agentTask?.designImportID == nil {
             launch.preflight = { [weak self] in
                 guard let self else { throw CancellationError() }
@@ -1113,6 +1136,10 @@ final class AppModel {
             launch.environment = authorized.environment
         }
         launch.projectInstructions += "\n" + (project.knowledge?.instructions ?? "")
+        launch.projectInstructions += """
+
+        For work that takes several steps, tell the user what you are about to do, use the provider's plan tools when available, and share brief updates when the approach or result changes.
+        """
         if browserConfig != nil {
             launch.projectInstructions += "\n" + AgentTaskTools.ticketInstructions + "\n" + AgentTaskTools.codeReviewInstructions + "\n" + DesignTools.instructions
             if meta.agentTask?.automationRunID.flatMap({ workflowRun($0, projectID: project.id)?.delivery }) == nil {

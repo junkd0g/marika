@@ -15,7 +15,7 @@ struct SpacePinnedContextButton: View {
         Button { isPresented.toggle() } label: {
             HStack(spacing: 9) {
                 Image(systemName: "pin").frame(width: 16)
-                Text("Pinned Context")
+                Text("Pinned files")
                 Spacer(minLength: 0)
                 if !space.pinnedFiles.isEmpty {
                     Text(space.pinnedFiles.count.formatted()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -33,7 +33,7 @@ struct SpacePinnedContextButton: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Pinned Context").font(.headline)
+            Text("Pinned files").font(.headline)
             if space.pinnedFiles.isEmpty {
                 Text("Right-click a file in Code and choose Pin to Space.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -71,7 +71,7 @@ struct SpacePinnedContextButton: View {
                 .help(pin.path)
                 Spacer(minLength: 6)
                 Menu {
-                    Button("Use in This Chat", systemImage: "text.bubble") { addToChat(pin) }
+                    Button("Add to message", systemImage: "text.bubble") { addToChat(pin) }
                         .disabled(model.selectedSessionID == nil || isAddingToChat)
                     Button("Edit Note", systemImage: "pencil") { editingNote = pin.id; note = pin.note }
                     Button("Unpin File", systemImage: "pin.slash") {

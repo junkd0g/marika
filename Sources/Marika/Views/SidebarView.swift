@@ -16,8 +16,40 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SpaceSwitcher { pendingSpaceDeletion = $0 }
+            if model.hostedSpaceID != nil {
+                HStack {
+                    Label(model.selectedSpace.name, systemImage: "display").font(.headline).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Stop Sharing") { model.remoteSpaces.host.stop() }
+                        .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+            } else {
+                SpaceSwitcher { pendingSpaceDeletion = $0 }
+            }
             Divider().padding(.horizontal, 16)
+            if model.selectedRemoteSpaceID != nil {
+                Spacer()
+            } else {
+                localNavigation
+            }
+        }
+        .background(Theme.sidebar)
+        .onChange(of: model.selectedSpace.id) { searchText = "" }
+        .confirmationDialog("Delete “\(pendingSpaceDeletion?.name ?? "")”?", isPresented: Binding(
+            get: { pendingSpaceDeletion != nil }, set: { if !$0 { pendingSpaceDeletion = nil } }
+        ), titleVisibility: .visible, presenting: pendingSpaceDeletion) { space in
+            if let destination = model.workspace.spaces.first(where: { $0.id != space.id }) {
+                Button("Delete Space", role: .destructive) { model.deleteSpace(space.id, movingProjectsTo: destination.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { space in
+            Text("Its projects, notes, tickets and pinned files will move to “\(model.workspace.spaces.first(where: { $0.id != space.id })?.name ?? "another space")”. Your files and conversations are kept.")
+        }
+    }
+
+    private var localNavigation: some View {
+        Group {
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
                     sidebarAction("Home", symbol: "house", selected: model.landingPage == .home, compact: true) { model.showHome() }
@@ -47,18 +79,6 @@ struct SidebarView: View {
                 }.padding(.horizontal, 10).padding(.vertical, 6)
             }
             UsageFooter(compact: true)
-        }
-        .background(Theme.sidebar)
-        .onChange(of: model.selectedSpace.id) { searchText = "" }
-        .confirmationDialog("Delete “\(pendingSpaceDeletion?.name ?? "")”?", isPresented: Binding(
-            get: { pendingSpaceDeletion != nil }, set: { if !$0 { pendingSpaceDeletion = nil } }
-        ), titleVisibility: .visible, presenting: pendingSpaceDeletion) { space in
-            if let destination = model.workspace.spaces.first(where: { $0.id != space.id }) {
-                Button("Delete Space", role: .destructive) { model.deleteSpace(space.id, movingProjectsTo: destination.id) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { space in
-            Text("Its projects, notes, tickets and pinned files will move to “\(model.workspace.spaces.first(where: { $0.id != space.id })?.name ?? "another space")”. Your files and conversations are kept.")
         }
     }
 
@@ -96,12 +116,14 @@ struct SidebarView: View {
                             Button("Open Project") { model.openProject(project) }
                             Button("Show Agents") { model.openProject(project, tab: .agents) }
                             Button("Launch Agent…") { model.showAgents(for: project, launch: true) }
-                            Menu("Move to Space") {
-                                ForEach(model.workspace.spaces.filter { $0.id != project.spaceID }) { space in
-                                    Button { model.moveProject(project.id, toSpace: space.id) } label: { Label(space.name, systemImage: space.symbol) }
+                            if model.hostedSpaceID == nil {
+                                Menu("Move to Space") {
+                                    ForEach(model.workspace.spaces.filter { $0.id != project.spaceID }) { space in
+                                        Button { model.moveProject(project.id, toSpace: space.id) } label: { Label(space.name, systemImage: space.symbol) }
+                                    }
+                                    Divider()
+                                    Button("New Space…") { model.showSpaceEditor(movingProjectID: project.id) }
                                 }
-                                Divider()
-                                Button("New Space…") { model.showSpaceEditor(movingProjectID: project.id) }
                             }
                             Divider()
                             Button("Reveal in Finder") { model.revealProject(project) }
@@ -208,6 +230,12 @@ private struct SpaceMenuActions: View {
             openWindow(value: WorkspaceWindowRequest(sourceID: model.windowID, spaceID: space.id))
         }
         .disabled(!model.isReady || model.workspaceLoadFailed)
+        Button(model.remoteSpaces.host.spaceID == space.id ? "Manage Remote Share…" : "Share this Space…",
+               systemImage: "display.2") {
+            model.remoteSpaceSheet = .share(space.id)
+        }
+        .disabled(!model.isReady || model.workspaceLoadFailed)
+        Button("Connect Remote Space…", systemImage: "link.badge.plus") { model.remoteSpaceSheet = .connect }
         Divider()
         Button("Edit Space…") { model.showSpaceEditor(space.id) }
         Button("New Space…") { model.showSpaceEditor() }
@@ -248,6 +276,7 @@ private struct SpaceSwitcher: View {
                 .background(SpaceContentMarker(name: "space-create"))
                 Menu {
                     SpaceMenuActions(space: model.selectedSpace, requestDeletion: requestDeletion)
+                    FullScreenWindowActions()
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 24, height: 24)
                 }
@@ -255,13 +284,13 @@ private struct SpaceSwitcher: View {
                 .accessibilityLabel("Space options").help("Manage " + model.selectedSpace.name)
                 .background(SpaceContentMarker(name: "space-options"))
             }.padding(.leading, 16).padding(.trailing, 10).frame(height: 30)
-            if model.workspace.spaces.count <= visibleRows {
+            if model.workspace.spaces.count + model.remoteSpaces.connections.count <= visibleRows {
                 rows
             } else {
                 ScrollViewReader { scroll in
                     ScrollView(.vertical) { rows }
                         .frame(height: CGFloat(visibleRows) * (rowHeight + spacing) - spacing)
-                        .onChange(of: model.selectedSpace.id, initial: true) { _, id in
+                        .onChange(of: model.selectedRemoteSpaceID ?? model.selectedSpace.id, initial: true) { _, id in
                             scroll.scrollTo(id, anchor: .center)
                         }
                 }
@@ -277,6 +306,10 @@ private struct SpaceSwitcher: View {
                 SpaceSwitchButton(space: space, requestDeletion: requestDeletion)
                     .frame(height: rowHeight).id(space.id)
             }
+            ForEach(model.remoteSpaces.connections) { connection in
+                RemoteSpaceRow(connection: connection)
+                    .frame(height: rowHeight).id(connection.id)
+            }
         }.padding(.horizontal, 10)
     }
 }
@@ -287,7 +320,7 @@ private struct SpaceSwitchButton: View {
     let space: ProjectSpace
     let requestDeletion: (ProjectSpace) -> Void
 
-    private var selected: Bool { model.selectedSpace.id == space.id }
+    private var selected: Bool { model.selectedRemoteSpaceID == nil && model.selectedSpace.id == space.id }
     private var projectCount: Int { model.workspace.projects(in: space.id).count }
     private var working: [SessionController] {
         let ids = Set(model.workspace.projects(in: space.id).map(\.id))

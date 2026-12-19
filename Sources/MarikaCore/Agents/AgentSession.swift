@@ -10,6 +10,7 @@ public struct AgentLaunch: Sendable {
     public var settings: AgentSettings
     public var browser: BrowserMCPConfiguration?
     public var projectInstructions = ""
+    public var savedPlan: [TodoItem] = []
     public var projectMCP: [String: JSONValue] = [:]
     public var additionalDirectories: [URL] = []
     public var runtime: WorkspaceRuntime?

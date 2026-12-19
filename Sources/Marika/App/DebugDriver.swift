@@ -1028,23 +1028,38 @@
         nonisolated let events: AsyncStream<AgentEvent>
         private let sink: AsyncStream<AgentEvent>.Continuation
         private let seconds: Double
+        private let reportsSteps: Bool
         private var work: Task<Void, Never>?
         private var active = false
 
-        init(seconds: Double) {
+        init(seconds: Double, reportsSteps: Bool = false) {
             let stream = AsyncStream<AgentEvent>.makeStream()
             events = stream.stream
             sink = stream.continuation
             self.seconds = seconds
+            self.reportsSteps = reportsSteps
         }
 
         func send(_ input: UserInput) async throws {
             active = true
             sink.yield(.conversationStarted(id: UUID().uuidString, model: "debug-agent"))
             sink.yield(.activity("Checking project files"))
+            let steps = [
+                TodoItem(text: "Inspect the existing composer", status: .completed),
+                TodoItem(text: "Update the progress display", status: .inProgress, activeText: "Updating the progress display"),
+                TodoItem(text: "Run focused checks", status: .pending),
+            ]
+            if reportsSteps {
+                sink.yield(.textFinished(id: UUID().uuidString,
+                                         text: "I found where progress is displayed. I’ll update it and run focused checks.", parentToolID: nil))
+                sink.yield(.todosUpdated(steps))
+            }
             work = Task {
                 try? await Task.sleep(for: .seconds(seconds))
                 guard !Task.isCancelled else { return }
+                if reportsSteps {
+                    sink.yield(.todosUpdated(steps.map { TodoItem(text: $0.text, status: .completed) }))
+                }
                 sink.yield(.textFinished(id: UUID().uuidString, text: "Completed: \(input.text)", parentToolID: nil))
                 sink.yield(.turnFinished(TurnSummary(outcome: .completed)))
                 sink.yield(.phaseChanged(.idle))

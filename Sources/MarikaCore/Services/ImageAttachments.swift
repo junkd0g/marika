@@ -14,7 +14,8 @@ public actor ImageAttachments {
               try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
-        return try write(ext: source.pathExtension, type: type.preferredMIMEType ?? "application/octet-stream") {
+        return try write(ext: source.pathExtension, type: type.preferredMIMEType ?? "application/octet-stream",
+                         name: url.lastPathComponent) {
             try FileManager.default.copyItem(at: source, to: $0)
         }
     }
@@ -23,13 +24,13 @@ public actor ImageAttachments {
         try write(ext: "png", type: "image/png") { try data.write(to: $0, options: .atomic) }
     }
 
-    private func write(ext: String, type: String, _ copy: (URL) throws -> Void) throws -> ImageAttachment {
+    private func write(ext: String, type: String, name: String? = nil, _ copy: (URL) throws -> Void) throws -> ImageAttachment {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let url = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext.lowercased())
         do {
             try copy(url)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            return ImageAttachment(path: url.path, mediaType: type)
+            return ImageAttachment(path: url.path, mediaType: type, name: name)
         } catch {
             try? FileManager.default.removeItem(at: url)
             throw error

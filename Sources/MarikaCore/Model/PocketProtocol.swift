@@ -99,6 +99,8 @@ public struct PocketRequest: Codable, Sendable {
     public var revision: String?
     public var workflowRunID: UUID?
     public var pushToken: String?
+    public var remoteFrameID: UUID?
+    public var remoteInput: [RemoteSpaceInput]?
     public init(_ operation: String) { self.operation = operation }
 }
 
@@ -114,7 +116,59 @@ public struct PocketResponse: Codable, Sendable {
     public var messageID: String?
     public var review: PocketReview?
     public var workflow: PocketWorkflowReview?
+    public var remoteFrame: RemoteSpaceFrame?
+    public var remoteSpaceName: String?
     public init(error: String? = nil) { self.error = error }
+}
+
+public struct RemoteSpaceFrame: Codable, Sendable {
+    public let id: UUID
+    public let jpeg: Data
+    public let width: Int
+    public let height: Int
+
+    public static let maximumImageBytes = 600_000
+
+    public init(id: UUID = UUID(), jpeg: Data, width: Int, height: Int) {
+        self.id = id; self.jpeg = jpeg; self.width = width; self.height = height
+    }
+}
+
+public struct RemoteSpaceInput: Codable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case leftDown, leftUp, leftDragged, rightDown, rightUp, scroll, keyDown, keyUp
+    }
+
+    public let kind: Kind
+    public var x: Double?
+    public var y: Double?
+    public var deltaX: Double?
+    public var deltaY: Double?
+    public var clickCount: Int?
+    public var keyCode: UInt16?
+    public var characters: String?
+    public var unmodifiedCharacters: String?
+    public var modifiers: UInt64 = 0
+
+    public static let maximumBatchSize = 48
+
+    public init(_ kind: Kind) { self.kind = kind }
+
+    public var isValid: Bool {
+        // AppKit's Shift, Control, Option and Command bits.
+        guard modifiers & ~UInt64(0x1E0000) == 0 else { return false }
+        switch kind {
+        case .keyDown, .keyUp:
+            return keyCode.map { $0 <= 127 } == true && characters.map { $0.utf8.count <= 256 } == true
+                && unmodifiedCharacters.map { $0.utf8.count <= 256 } == true
+        default:
+            guard let x, let y, (0...1).contains(x), (0...1).contains(y) else { return false }
+            if kind == .scroll {
+                return deltaX.map { (-800...800).contains($0) } == true && deltaY.map { (-800...800).contains($0) } == true
+            }
+            return (1...3).contains(clickCount ?? 1)
+        }
+    }
 }
 
 public struct PocketSnapshot: Codable, Sendable {

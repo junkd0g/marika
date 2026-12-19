@@ -1,6 +1,10 @@
 import Foundation
 import Observation
 
+private extension ToolCall {
+    var progressDetail: String { detail.isEmpty ? "" : " " + detail }
+}
+
 /// One session as the app sees it: reduces agent events into a transcript the UI renders.
 @MainActor
 @Observable
@@ -20,7 +24,7 @@ public final class SessionController: Identifiable {
         guard isBusy, phase != .waitingForUser, activity != "Stopping" else { return nil }
         for item in items.reversed() {
             if case .turnEnd = item.content { break }
-            if let call = item.tool, call.status == .running { return call }
+            if let call = item.tool, call.status == .running, call.name != "ToolSearch" { return call }
         }
         return nil
     }
@@ -41,15 +45,36 @@ public final class SessionController: Identifiable {
         if activity == "Stopping" { return "Stopping" }
         if let call = currentTool {
             if call.watchesGitHubActions { return "Waiting for GitHub Actions" }
-            if call.kind == .web { return "Waiting for web response" }
-            if call.kind == .mcp { return "Waiting for " + call.name }
-            return call.title
+            return switch call.kind {
+            case .read: "Reading" + call.progressDetail
+            case .edit: "Editing" + call.progressDetail
+            case .write: "Writing" + call.progressDetail
+            case .shell: call.detail.isEmpty ? "Running command" : "Running" + call.progressDetail
+            case .search: "Searching" + call.progressDetail
+            case .web: "Waiting for web response"
+            case .mcp: "Waiting for " + call.name
+            case .todo: "Updating steps"
+            default: call.title
+            }
         }
-        return activity ?? "Working"
+        if let activity { return activity }
+        if let step = currentPlanStep { return step.activeText ?? step.text }
+        for item in items.reversed() where item.parentToolID == nil {
+            switch item.content {
+            case .assistant: return "Writing reply"
+            case .thinking: return "Thinking"
+            case .tool, .user, .turnEnd: return "Working"
+            case .notice: continue
+            }
+        }
+        return "Working"
     }
     public private(set) var phase: AgentPhase = .idle { didSet { publishLiveChange() } }
     public private(set) var approvals: [ApprovalRequest] = [] { didSet { publishLiveChange() } }
     public private(set) var todos: [TodoItem] = []
+    private var planUpdatedThisTurn = false
+    public var livePlan: [TodoItem] { isBusy && planUpdatedThisTurn ? todos : [] }
+    public var currentPlanStep: TodoItem? { livePlan.first { $0.status == .inProgress } }
     public private(set) var context: ContextUsage?
     public private(set) var activity: String? { didSet { publishLiveChange() } }
     public private(set) var turnStartedAt: Date?
@@ -95,6 +120,13 @@ public final class SessionController: Identifiable {
         var excluded = meta.excludedHandoffEntries ?? []
         if included { excluded.remove(id) } else { excluded.insert(id) }
         meta.excludedHandoffEntries = excluded.isEmpty ? nil : excluded
+        onDraftChange?(self)
+    }
+
+    public func skipProviderHandoff() {
+        guard meta.needsProviderContext == true else { return }
+        meta.needsProviderContext = nil
+        meta.excludedHandoffEntries = nil
         onDraftChange?(self)
     }
 
@@ -270,7 +302,8 @@ public final class SessionController: Identifiable {
                 guard epoch == connectionEpoch else { throw CancellationError() }
                 let handoff = meta.needsProviderContext == true
                 let message = MessageContextFile.applying(to: intent.applying(to: input))
-                let outgoing = handoff ? ProviderHandoff.input(message, entries: selectedHandoff) : message
+                let outgoing = handoff && !selectedHandoff.isEmpty
+                    ? ProviderHandoff.input(message, entries: selectedHandoff) : message
                 try authorizeSharing?(meta.agent)
                 try await agent.send(outgoing)
                 if handoff, epoch == connectionEpoch {
@@ -356,7 +389,7 @@ public final class SessionController: Identifiable {
         context = nil; todos = []; approvals = []
         if hasStarted {
             append(TranscriptItem(id: UUID().uuidString, content: .notice(Notice(level: .info,
-                text: "Switched to \(kind.shortName). Your next message continues with recent conversation context in the same workspace."))))
+                text: "Switched to \(kind.shortName) in the same workspace."))))
         }
         meta.updatedAt = Date()
         notifyChange()
@@ -528,6 +561,7 @@ public final class SessionController: Identifiable {
             if approvals.isEmpty, phase == .waitingForUser { setPhase(.running) }
         case .todosUpdated(let todos):
             self.todos = todos
+            planUpdatedThisTurn = isBusy
             meta.taskPlan = todos
             notifyChange()
         case .notice(let notice):
@@ -553,6 +587,7 @@ public final class SessionController: Identifiable {
         // the clock for the turn.
         if phase != .idle, turnStartedAt == nil { turnStartedAt = Date(); lastProgressAt = turnStartedAt }
         if phase == .idle {
+            planUpdatedThisTurn = false
             turnStartedAt = nil
             activity = nil
             runningMode = nil
@@ -571,6 +606,7 @@ public final class SessionController: Identifiable {
 
     private func finishTurn(_ summary: TurnSummary) {
         var summary = summary
+        if planUpdatedThisTurn, !todos.isEmpty { summary.steps = todos }
         var usage = summary.usage ?? TurnUsage(agent: meta.agent)
         usage.conversationID = meta.conversationID
         usage.model = reportedModel ?? (resolveSettings?(meta) ?? meta.settings).model

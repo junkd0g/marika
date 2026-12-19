@@ -13,12 +13,15 @@ struct ComposerView: View {
     @State private var isConfirmingBypass = false
     @State private var showsAgentSettings = false
     @State private var showsContext = false
+    @State private var showsHandoff = false
+    @State private var contextSelection: ComposerContextSelection?
+    @State private var contextFocusRequest = UUID()
     @State private var isDropTargeted = false
     @State private var isRoutingMessage = false
     @State private var routingError: String?
 
-    @State private var pendingImages = 0
-    @State private var imageError: String?
+    @State private var pendingAttachments = 0
+    @State private var attachmentError: String?
 
     private var capabilities: AgentCapabilities? { model.capabilities[session.meta.agent] }
     private var modelWorkflow: ModelWorkflow { model.workspace.modelWorkflow(for: session.meta) }
@@ -32,13 +35,50 @@ struct ComposerView: View {
             ?? models.first(where: \.isDefault) ?? models.first
     }
     private var trimmedDraft: String { session.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isMention: Bool { trimmedDraft.hasPrefix("@") }
+    private var includedFiles: [MessageContextFile] { session.draftFiles.filter(\.included) }
+    private var attachmentCount: Int { includedFiles.count + session.draftImages.count }
+    private var holdsAttachments: Bool { !isMention && session.pendingApproval != nil }
+
+    private var mentionedAgent: SessionMeta? {
+        guard isMention,
+              let routed = try? ProjectChat.route(trimmedDraft, in: session.meta.projectID, sessions: model.workspace.sessions)
+        else { return nil }
+        return model.controllers[routed.sessionID]?.meta ?? model.workspace.sessions.first { $0.id == routed.sessionID }
+    }
+
+    private var pendingMentionHandoff: UUID? {
+        guard let target = mentionedAgent, model.controllers[target.id] == nil,
+              target.needsProviderContext == true || target.queuedAgent != nil else { return nil }
+        return target.id
+    }
+
+    private var handoffDestination: SessionController? {
+        let destination = isMention ? mentionedAgent.flatMap { model.controllers[$0.id] } : session
+        guard !holdsAttachments, destination?.meta.needsProviderContext == true,
+              destination?.pendingApproval == nil else { return nil }
+        return destination
+    }
+
+    private var contextRecipient: String {
+        if holdsAttachments { return "Replying to \(session.meta.agent.shortName) approval" }
+        if isMention {
+            guard let target = mentionedAgent else { return "Choose an agent with @" }
+            let provider = model.controllers[target.id]?.isBusy == true ? target.agent : target.queuedAgent ?? target.agent
+            return "Sending to \(target.title) · \(provider.shortName)"
+        }
+        let provider = session.isBusy ? session.meta.agent : session.meta.queuedAgent ?? session.meta.agent
+        return "Sending to \(provider.shortName)"
+    }
+
     private var canSend: Bool {
         #if MARIKA_APP_STORE
         guard model.allowsStoreSharing else { return false }
         #endif
-        if session.meta.agent == .gemini, session.isBusy, !trimmedDraft.hasPrefix("@") { return false }
-        return (!trimmedDraft.isEmpty || !session.draftImages.isEmpty || session.draftFiles.contains(where: \.included))
-            && (isAgentAvailable || trimmedDraft.hasPrefix("@")) && !isRoutingMessage && pendingImages == 0
+        if session.meta.agent == .gemini, session.isBusy, !isMention { return false }
+        return (!trimmedDraft.isEmpty || attachmentCount > 0)
+            && (isAgentAvailable || isMention) && !isRoutingMessage && pendingAttachments == 0
+            && pendingMentionHandoff == nil
             && (session.pendingApproval == nil || !trimmedDraft.isEmpty)
     }
 
@@ -77,6 +117,16 @@ struct ComposerView: View {
             #if MARIKA_APP_STORE
             if !model.allowsStoreSharing { StoreSharingControl() }
             #endif
+            if session.isBusy { AgentProgressView(session: session) }
+            if let destination = handoffDestination { handoffNotice(destination) }
+            if pendingMentionHandoff != nil {
+                if model.storageError == nil {
+                    ProgressView("Loading history to carry over…").controlSize(.small)
+                } else {
+                    Text("The recipient’s conversation could not be loaded.")
+                        .font(.caption).foregroundStyle(Theme.attention)
+                }
+            }
             editorPanel
             HStack(spacing: 4) {
                 ViewThatFits(in: .horizontal) {
@@ -95,6 +145,16 @@ struct ComposerView: View {
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
         .onChange(of: session.draft) { _, _ in highlightedCommand = 0; routingError = nil }
+        .onChange(of: handoffDestination?.id) { _, _ in showsHandoff = false }
+        .onChange(of: showsContext) { _, open in
+            if !open { contextSelection = nil; contextFocusRequest = UUID() }
+        }
+        .onChange(of: showsHandoff) { _, open in
+            if !open { contextFocusRequest = UUID() }
+        }
+        .task(id: pendingMentionHandoff) {
+            if let id = pendingMentionHandoff { await model.open(id) }
+        }
         .confirmationDialog(
             "Run without any approval checks?", isPresented: $isConfirmingBypass, titleVisibility: .visible
         ) {
@@ -104,40 +164,8 @@ struct ComposerView: View {
         }
     }
 
-    private var notificationControl: some View {
-        let enabled = model.workspace.preferences.taskNotifications ?? true
-        return Menu {
-            Toggle("Task notification banners", isOn: Binding(
-                get: { model.workspace.preferences.taskNotifications ?? true },
-                set: { value in model.setPreferences { $0.taskNotifications = value } }
-            ))
-            Text("Applies to all tasks while Marika is in the background.")
-        } label: {
-            Image(systemName: enabled ? "bell" : "bell.slash")
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Task notifications")
-        .help("Task notifications are " + (enabled ? "on" : "off"))
-    }
-
     private var editorPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if session.isBusy {
-                HStack(spacing: 8) {
-                    Text(session.progressLabel).lineLimit(1).help(session.progressLabel)
-                    Spacer(minLength: 0)
-                    WorkTiming(start: session.turnStartedAt, last: session.lastProgressAt)
-                    notificationControl
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                .help("You can switch views. Keep Marika running to continue. Press Escape to stop.")
-                if session.watchingGitHubActions {
-                    HStack {
-                        Text("You can switch views. Keep Marika running to continue.")
-                        if let url = session.activeRunURL { Link("View run", destination: url) }
-                    }.font(.caption).foregroundStyle(.secondary)
-                }
-            }
             if let queued = session.meta.queuedAgent {
                 HStack(alignment: .firstTextBaseline) {
                     Label("\(queued.shortName) takes over after this turn.", systemImage: "clock")
@@ -156,25 +184,24 @@ struct ComposerView: View {
             if let routingError {
                 Text(routingError).font(.system(size: 11)).foregroundStyle(Theme.attention).textSelection(.enabled)
             }
-            if pendingImages > 0 { ProgressView("Adding image…").controlSize(.small) }
-            if let imageError { Text(imageError).font(.caption).foregroundStyle(Theme.attention) }
-            if !session.draftImages.isEmpty {
-                attachments
-                if session.pendingApproval != nil {
-                    Text("Images stay in your draft while you answer this approval.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
+            if !showsContext {
+                if pendingAttachments > 0 { ProgressView("Adding attachment…").controlSize(.small) }
+                if let attachmentError { Text(attachmentError).font(.caption).foregroundStyle(Theme.attention) }
             }
-            if session.draftFiles.contains(where: \.included) {
-                fileAttachments
+            if attachmentCount > 0 {
+                attachments
+                if holdsAttachments {
+                    Text("Attachments stay in your draft while you reply to the approval.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             ComposerTextView(
                 text: $session.draft, placeholder: placeholder,
-                isActive: conversationIsVisible && !isRoutingMessage && pendingImages == 0 && !showsContext,
+                isActive: conversationIsVisible && !isRoutingMessage,
                 minimumHeight: session.hasStarted ? 44 : 68,
-                focusToken: [session.id, model.composerFocusRequest],
-                onSubmit: { submit() }, onPasteImage: { data in addImage(data: data) }, onKey: { key in handleKey(key) }
+                focusToken: [session.id, model.composerFocusRequest, contextFocusRequest],
+                onSubmit: { if !dismissContext() { submit() } },
+                onPasteImage: { data in addImage(data: data) }, onKey: { key in handleKey(key) }
             )
             .fixedSize(horizontal: false, vertical: true)
 
@@ -268,50 +295,84 @@ struct ComposerView: View {
     }
 
     private var contextButton: some View {
-        Button { showsContext.toggle() } label: {
+        Button {
+            if showsContext { showsContext = false }
+            else { presentContext() }
+        } label: {
             HStack(spacing: 5) {
-                if let usage = session.context {
-                    ContextRing(usage: usage)
-                } else {
-                    Image(systemName: "list.bullet.rectangle")
-                }
                 Text("Context")
-                if session.meta.needsProviderContext == true {
-                    Circle().fill(Theme.action).frame(width: 5, height: 5).accessibilityHidden(true)
+                if attachmentCount > 0 {
+                    Text("· \(attachmentCount)").monospacedDigit()
                 }
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
-            .padding(.horizontal, 5)
-            .frame(minHeight: 26)
-            .contentShape(Rectangle())
+            .foregroundStyle(showsContext ? Theme.action : Theme.ink)
+            .padding(.horizontal, 8).frame(height: 30)
+            .background(showsContext ? Theme.selection : Theme.composer, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(showsContext ? .clear : Theme.hairline) }
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("Context")
-        .help(session.meta.needsProviderContext == true ? "Review the provider handoff" : "See what Marika includes with the next message")
+        .accessibilityValue(attachmentCount == 1 ? "1 attachment" : "\(attachmentCount) attachments")
+        .help("Review the recipient and attachments for this message")
         .popover(isPresented: $showsContext, arrowEdge: .bottom) {
-            ComposerContextPreview(session: session, isMention: trimmedDraft.hasPrefix("@"))
+            ComposerContextPreview(session: session, selection: $contextSelection, recipient: contextRecipient,
+                                   holdsAttachments: holdsAttachments, adding: pendingAttachments > 0,
+                                   error: attachmentError, addPin: addPin, close: { showsContext = false })
         }
         #if DEBUG
             .background(DebugViewMarker(name: "composer-context"))
         #endif
     }
 
-    private var fileAttachments: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(session.draftFiles.filter(\.included)) { file in
-                    Button { showsContext = true } label: {
-                        Label(file.path, systemImage: "doc")
-                            .font(.caption).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: 210)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 5))
-                    }
-                    .buttonStyle(.plain)
-                    .help(file.label)
+    private func handoffNotice(_ destination: SessionController) -> some View {
+        let entries = destination.handoffEntries
+        let excluded = destination.meta.excludedHandoffEntries ?? []
+        let count = entries.count { !excluded.contains($0.id) }
+        let provider = destination.meta.agent.shortName
+        return HStack(spacing: 6) {
+            Image(systemName: "arrow.right.circle").foregroundStyle(Theme.action)
+            Text(count == 1 ? "Carry over 1 item to \(provider)" : "Carry over \(count) items to \(provider)")
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if !entries.isEmpty {
+                Button("Review") {
+                    showsContext = false
+                    showsHandoff = true
                 }
+                .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
+                .popover(isPresented: $showsHandoff, arrowEdge: .bottom) {
+                    ComposerHandoffPreview(session: destination, close: { showsHandoff = false })
+                }
+                #if DEBUG
+                .background(DebugViewMarker(name: "composer-handoff-review"))
+                #endif
             }
+            Button("Start fresh") { destination.skipProviderHandoff() }
+                .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
+                #if DEBUG
+                .background(DebugViewMarker(name: "composer-handoff-fresh"))
+                #endif
         }
+        .font(.caption)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(Theme.chrome, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline) }
+    }
+
+    private func presentContext(_ selection: ComposerContextSelection? = nil) {
+        showsHandoff = false
+        contextSelection = selection
+        showsContext = true
+    }
+
+    @discardableResult private func dismissContext() -> Bool {
+        guard showsContext || showsHandoff else { return false }
+        showsContext = false
+        showsHandoff = false
+        return true
     }
 
     private var agentSettings: some View {
@@ -345,9 +406,14 @@ struct ComposerView: View {
     }
 
     private var attachmentButton: some View {
-        Button(action: chooseImages) { Image(systemName: "plus").frame(width: 22, height: 24) }
-            .buttonStyle(.plain).foregroundStyle(.secondary)
-            .accessibilityLabel("Attach images").help("Attach images")
+        Menu {
+            Button("File…", systemImage: "doc", action: chooseFiles)
+                .disabled(model.project(for: session.meta)?.runtime != nil)
+            Button("Image…", systemImage: "photo", action: chooseImages)
+            Button("Pinned files", systemImage: "pin") { presentContext(.pins) }
+        } label: { Image(systemName: "plus").frame(width: 22, height: 24) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("Add context").help("Add a file, image, or pinned file")
     }
 
     @ViewBuilder
@@ -510,12 +576,8 @@ struct ComposerView: View {
             .help("Stop (⌘.)")
         }
         if !session.isBusy || canSend {
-            Button(action: submit) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(canSend ? Theme.ink : Color.secondary.opacity(0.35))
-            }
-            .buttonStyle(.plain)
+            Button(action: submit) { Label("Send", systemImage: "arrow.up") }
+            .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true))
             .disabled(!canSend)
             .help("Send (Return)")
             #if DEBUG
@@ -594,6 +656,7 @@ struct ComposerView: View {
     }
 
     private func handleKey(_ key: ComposerTextView.Key) -> Bool {
+        if key == .escape, dismissContext() { return true }
         let mentions = mentionMatches
         if !mentions.isEmpty {
             switch key {
@@ -645,7 +708,7 @@ struct ComposerView: View {
             }
         }
         guard canSend else { return }
-        if trimmedDraft.hasPrefix("@") {
+        if isMention {
             let input = UserInput(text: trimmedDraft, images: session.draftImages, contextFiles: session.draftFiles)
             isRoutingMessage = true
             Task {
@@ -698,78 +761,128 @@ struct ComposerView: View {
         session.update(settings: settings)
     }
 
-    // MARK: Images
+    // MARK: Attachments
 
     private var attachments: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 10) {
-                ForEach(session.draftImages) { image in
-                    AttachmentThumbnail(attachment: image, size: 52)
-                        .overlay(alignment: .topTrailing) {
-                            Button {
-                                session.draftImages.removeAll { $0 == image }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, .black.opacity(0.6))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Remove image attachment")
-                            .offset(x: 5, y: -5)
-                        }
+            HStack(spacing: 7) {
+                ForEach(includedFiles) { file in
+                    attachmentChip(URL(fileURLWithPath: file.path).lastPathComponent, icon: "doc",
+                                   selection: .file(file.id), help: file.label) {
+                        session.draftFiles.removeAll { $0.id == file.id }
+                    }
+                }
+                ForEach(Array(session.draftImages.enumerated()), id: \.element.id) { index, image in
+                    let name = image.name ?? (session.draftImages.count == 1 ? "Image" : "Image \(index + 1)")
+                    attachmentChip(name, icon: "photo", selection: .image(image.id), help: nil) {
+                        session.draftImages.removeAll { $0.id == image.id }
+                    }
                 }
             }
-            .padding(.top, 6)
-            .padding(.trailing, 6)
-            .padding(.bottom, 2)
         }
         .scrollIndicators(.hidden)
-        .frame(height: 62)
+    }
+
+    private func attachmentChip(_ name: String, icon: String, selection: ComposerContextSelection, help: String?,
+                                remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button { presentContext(selection) } label: {
+                Label(name, systemImage: icon)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: 185)
+                    .padding(.leading, 7).padding(.trailing, 4).padding(.vertical, 5)
+                    .contentShape(Rectangle())
+            }
+            .help(help ?? name)
+            .accessibilityLabel("Preview \(name)")
+            Button(action: remove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 23, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .help("Remove \(name)")
+            .accessibilityLabel("Remove \(name)")
+        }
+        .font(.caption)
+        .buttonStyle(.plain)
+        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 7))
+        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairline).allowsHitTesting(false) }
+    }
+
+    private func chooseFiles() {
+        guard let project = model.project(for: session.meta), project.runtime == nil else { return }
+        let panel = NSOpenPanel()
+        panel.directoryURL = session.meta.agentTask?.workspace.map { URL(fileURLWithPath: $0.workingPath) } ?? project.editorURL
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Attach"
+        panel.message = "Choose saved text files from this project or worktree."
+        panel.begin { response in
+            guard response == .OK else { return }
+            let urls = panel.urls
+            addAttachment {
+                for url in urls { try await model.addSavedFileContext(url, to: session) }
+            }
+        }
     }
 
     private func chooseImages() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.image]
-        guard panel.runModal() == .OK else { return }
-        panel.urls.forEach(addImage(url:))
+        panel.prompt = "Attach"
+        panel.begin { response in
+            if response == .OK { panel.urls.forEach(addImage(url:)) }
+        }
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
         let files = providers.filter { $0.canLoadObject(ofClass: URL.self) }
+        if !files.isEmpty { attachmentError = nil }
         for provider in files {
-            pendingImages += 1
+            pendingAttachments += 1
             _ = provider.loadObject(ofClass: URL.self) { url, error in
                 let reason = error?.localizedDescription
                 Task { @MainActor in
-                    defer { pendingImages -= 1 }
-                    if let url { addImage(url: url) }
-                    else { imageError = reason ?? "Couldn’t read the dropped file." }
+                    defer { pendingAttachments -= 1 }
+                    if let url {
+                        if UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true {
+                            addImage(url: url)
+                        } else {
+                            addAttachment { try await model.addSavedFileContext(url, to: session) }
+                        }
+                    } else {
+                        attachmentError = reason ?? "Couldn’t read the dropped file."
+                    }
                 }
             }
         }
         return !files.isEmpty
     }
 
+    private func addPin(_ pin: SpaceFilePin) {
+        addAttachment { try await model.addContextPin(pin, to: session) }
+    }
+
     private func addImage(url: URL) {
         let storage = model.store.images
-        addAttachment { try await storage.copy(from: url) }
+        addAttachment { session.draftImages.append(try await storage.copy(from: url)) }
     }
 
     private func addImage(data: Data) {
         let storage = model.store.images
-        addAttachment { try await storage.savePNG(data) }
+        addAttachment { session.draftImages.append(try await storage.savePNG(data)) }
     }
 
-    private func addAttachment(_ copy: @escaping () async throws -> ImageAttachment) {
-        pendingImages += 1
-        imageError = nil
+    private func addAttachment(_ action: @escaping @MainActor () async throws -> Void) {
+        if pendingAttachments == 0 { attachmentError = nil }
+        pendingAttachments += 1
         Task {
-            defer { pendingImages -= 1 }
-            do {
-                let attachment = try await copy()
-                session.draftImages.append(attachment)
-            } catch { imageError = "Couldn’t attach the image. " + error.localizedDescription }
+            defer { pendingAttachments -= 1 }
+            do { try await action() }
+            catch { attachmentError = error.localizedDescription }
         }
     }
 }
@@ -777,6 +890,7 @@ struct ComposerView: View {
 struct AttachmentThumbnail: View {
     let attachment: ImageAttachment
     let size: CGFloat
+    var fit = false
     @State private var thumbnail: CGImage?
 
     var body: some View {
@@ -784,7 +898,7 @@ struct AttachmentThumbnail: View {
             if let thumbnail {
                 Image(decorative: thumbnail, scale: 1)
                     .resizable()
-                    .scaledToFill()
+                    .aspectRatio(contentMode: fit ? .fit : .fill)
             } else {
                 Image(systemName: "photo").foregroundStyle(.secondary)
             }
@@ -803,28 +917,5 @@ struct AttachmentThumbnail: View {
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.hairline)
         }
-    }
-}
-
-/// How full the conversation's context window is.
-private struct ContextRing: View {
-    let usage: ContextUsage
-
-    private var color: Color {
-        usage.fraction > 0.85 ? .red : usage.fraction > 0.65 ? Theme.attention : .secondary
-    }
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(Theme.hairline, lineWidth: 2.5)
-            Circle()
-                .trim(from: 0, to: max(0.02, usage.fraction))
-                .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: 14, height: 14)
-        .help(
-            "\(Int((usage.fraction * 100).rounded()))% of context used "
-                + "(\(Format.tokens(usage.usedTokens)) of \(Format.tokens(usage.maxTokens)))")
     }
 }

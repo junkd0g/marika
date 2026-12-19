@@ -127,6 +127,31 @@ private actor HandoffAgent: AgentSession {
         #expect(result.text.contains("Original task"))
     }
 
+    @Test func startFreshKeepsTheMessageAndAttachmentsWithoutForwardingHistory() async throws {
+        let agent = HandoffAgent()
+        let projectID = UUID()
+        let controller = SessionController(
+            meta: SessionMeta(projectID: projectID, agent: .claude),
+            items: [TranscriptItem(id: "old", content: .assistant(text: "HISTORY_TO_OMIT"))]
+        ) { _ in agent }
+        #expect(controller.switchAgent(to: .codex))
+        controller.includeHandoffEntry(.message("old"), included: false)
+        controller.skipProviderHandoff()
+
+        let file = MessageContextFile(projectID: projectID, project: "Studio", rootPath: "/fixture",
+                                      path: "keep.md", text: "ATTACHED_FILE", truncated: false)
+        controller.draft = "Next message"
+        controller.draftFiles = [file]
+        #expect(controller.meta.needsProviderContext == nil && controller.meta.excludedHandoffEntries == nil)
+        #expect(controller.items.contains { $0.id == "old" })
+        controller.send(UserInput(text: controller.draft, contextFiles: controller.draftFiles))
+        try await waitUntil { await agent.inputs.count == 1 }
+        let sent = try #require(await agent.inputs.first)
+        #expect(sent.text.contains("ATTACHED_FILE") && sent.text.hasSuffix("Next message"))
+        #expect(!sent.text.contains("HISTORY_TO_OMIT") && !sent.text.contains("Conversation excerpts:"))
+        await controller.shutdown()
+    }
+
     @Test func previewSelectionIsUsedForTheActualHandoffAndFileAttachments() async throws {
         let agent = HandoffAgent()
         let projectID = UUID()

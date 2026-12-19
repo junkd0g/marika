@@ -40,6 +40,46 @@ struct ClaudeProtocolTests {
         #expect(Set(session.tools.map(\.id)).count == session.tools.count)
     }
 
+    @Test func claudeTasksUpdateThePlanOnlyAfterSuccessAndKeepTheirIDsAcrossResume() throws {
+        var translator = ClaudeTranslator(workingDirectory: "/tmp/project")
+        let session = SessionController(meta: SessionMeta(projectID: UUID(), agent: .claude, mode: .ask)) { _ in IdleAgent() }
+        session.apply(.phaseChanged(.running))
+
+        func call(_ id: String, _ name: String, _ input: JSONValue) {
+            for event in translator.translate(["type": "assistant", "message": ["content": [
+                ["type": "tool_use", "id": .string(id), "name": .string(name), "input": input],
+            ]]]) { session.apply(event) }
+        }
+
+        func result(_ id: String, value: JSONValue, failed: Bool = false) {
+            for event in translator.translate(["type": "user", "tool_use_result": value, "message": ["content": [
+                ["type": "tool_result", "tool_use_id": .string(id), "is_error": .bool(failed)],
+            ]]]) { session.apply(event) }
+        }
+
+        call("create", "TaskCreate", ["subject": "Verify the changes", "activeForm": "Verifying the changes"])
+        #expect(session.livePlan.isEmpty)
+        result("create", value: ["task": ["id": "1", "subject": "Verify the changes"]])
+        #expect(session.livePlan.map(\.status) == [.pending])
+        call("start", "TaskUpdate", ["taskId": "1", "status": "in_progress"])
+        result("start", value: ["success": true, "taskId": "1"])
+        #expect(session.progressLabel == "Verifying the changes")
+        let saved = try #require(session.meta.taskPlan)
+        translator = ClaudeTranslator(workingDirectory: "/tmp/project", savedPlan: saved)
+        call("reject", "TaskUpdate", ["taskId": "1", "status": "completed"])
+        result("reject", value: ["success": false], failed: true)
+        #expect(session.livePlan.map(\.status) == [.inProgress])
+        call("finish", "TaskUpdate", ["taskId": "1", "status": "completed", "subject": "Run verification"])
+        result("finish", value: ["success": true, "taskId": "1"])
+        #expect(session.livePlan.map(\.status) == [.completed])
+        #expect(session.livePlan.map(\.id) == ["1"])
+        session.apply(.turnFinished(TurnSummary(outcome: .completed)))
+        #expect(session.turnEnds.last?.steps?.map(\.text) == ["Run verification"])
+        session.apply(.phaseChanged(.idle))
+        session.apply(.phaseChanged(.running))
+        #expect(session.livePlan.isEmpty)
+    }
+
     @Test func interruptingIsNotAFailure() throws {
         let session = try replay("claude-interrupt.jsonl")
         let summary = try #require(session.turnEnds.last)

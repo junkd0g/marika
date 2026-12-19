@@ -1,11 +1,17 @@
-public let marikaCoreVersion = "0.3.8"
+public let marikaCoreVersion = "0.3.9"
 
 public let marikaReleaseNotes = """
 # What's new
 
+- **Remote Spaces** connect two Macs to a shared Marika window. Open the Space menu on the host and choose **Share this Space**. On the other Mac, choose **Connect Remote Space**. Projects, edits, and agent runs stay on the host.
+- **Context** shows the recipient and attachments for the next message. Use **+** for files, images, and pinned files, and review which history to carry over when switching providers.
+- **Agent progress** shows the current action and an expandable checklist. Reported steps stay with the finished turn.
+- In full screen, **Exit Full Screen** and **Close Window** are available in the Spaces and project menus.
+
+## In 0.3.8
+
 - **New Space** is visible at the top of the sidebar. Type a name and press Return. Use **⌥⌘N** when the sidebar is hidden.
 - In full screen, the Spaces buttons stay clear of the macOS menu bar.
-- Full-screen windows have **Exit Full Screen** and **Close Window** controls. Exit full screen to resize, or use **⌘W** to close the focused window.
 - A new Space opens with shortcuts to a project folder, notes and tickets.
 
 ## In 0.3.7

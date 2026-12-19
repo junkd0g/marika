@@ -123,7 +123,7 @@ struct CommandPaletteView: View {
         result.append(Action(id: "new-space", title: "New Space…", symbol: "square.stack.3d.up", shortcut: "⌥⌘N", run: { model.showSpaceEditor() }))
         result.append(Action(id: "attention", title: "Inbox · Needs attention", symbol: "tray", shortcut: "⇧⌘I", run: { model.openSpaceSection(.attention) }))
         result.append(Action(id: "usage", title: "Usage Analytics", symbol: "chart.bar.xaxis", shortcut: "", run: { model.openSpaceSection(.usage) }))
-        result += model.workspace.spaces.map { space in
+        result += model.workspace.spaces.filter { model.hostedSpaceID == nil || $0.id == model.hostedSpaceID }.map { space in
             Action(id: "space-" + space.id.uuidString, title: "Switch to space: " + space.name, symbol: space.symbol, shortcut: "", run: { model.selectSpace(space.id) })
         }
         if let project = model.selectedProject {
@@ -165,7 +165,7 @@ struct CommandPaletteView: View {
                    shortcut: tool.panel?.shortcutLabel ?? "", terms: [tool.summary, tool.keywords, tool.id, tool.group.rawValue].joined(separator: " "),
                    run: { model.openTool(tool) })
         }
-        result += model.workspace.projects.map { project in
+        result += model.workspace.projects.filter { model.hostedSpaceID == nil || $0.spaceID == model.hostedSpaceID }.map { project in
             Action(id: project.id.uuidString, title: "Switch to " + project.name, symbol: "folder", shortcut: "", run: { model.openProject(project) })
         }
         return result

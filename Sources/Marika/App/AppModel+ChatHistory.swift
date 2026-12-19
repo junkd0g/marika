@@ -14,8 +14,14 @@ private struct ChatHistoryNavigationError: LocalizedError {
 
 extension AppModel {
     func searchChatHistory(_ query: String, projectID: UUID?) async throws -> ChatHistoryResults {
-        try await store.searchChatHistory(in: workspace, query: query, projectID: projectID,
-                                         liveTranscripts: controllers.mapValues(\.items))
+        var searchable = workspace
+        if let hostedSpaceID {
+            searchable.projects = searchable.projects.filter { $0.spaceID == hostedSpaceID }
+            let projects = Set(searchable.projects.map(\.id))
+            searchable.sessions = searchable.sessions.filter { projects.contains($0.projectID) }
+        }
+        return try await store.searchChatHistory(in: searchable, query: query, projectID: projectID,
+                                                liveTranscripts: controllers.mapValues(\.items))
     }
 
     func revealChatHistoryMatch(_ match: ChatHistoryMatch) async throws {

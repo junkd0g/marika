@@ -22,7 +22,8 @@ extension AppModel {
     }
 
     func openProject(_ project: Project, tab: ProjectTab? = nil, showProject: Bool = true) {
-        guard let current = self.project(id: project.id) else { return }
+        guard let current = self.project(id: project.id), hostedSpaceID == nil || current.spaceID == hostedSpaceID else { return }
+        selectedRemoteSpaceID = nil
         if showProject { showsWelcome = false }
         if showProject { presentProjectSpace(current.spaceID) }
         let conversation = rememberedChat(in: current) ?? workspace.chat(for: current.id) ?? newSession(in: current)

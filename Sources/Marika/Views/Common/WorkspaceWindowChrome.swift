@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+struct FullScreenWindowActions: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.fullScreenTopInset > 0 {
+            Divider()
+            Button("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") {
+                model.windows.window(for: model.windowID)?.toggleFullScreen(nil)
+            }
+            Button("Close Window", systemImage: "xmark") {
+                if let window = model.windows.window(for: model.windowID) { model.windows.close(window) }
+            }
+        }
+    }
+}
+
 /// The workspace supplies its own tabs and controls. NavigationSplitView can recreate
 /// an empty native toolbar during layout/full-screen changes, so keep it hidden.
 struct WorkspaceWindowChrome: NSViewRepresentable {

@@ -70,12 +70,16 @@ public struct TodoItem: Codable, Equatable, Hashable, Sendable, Identifiable {
 
     public var text: String
     public var status: Status
+    public var activeText: String?
+    public var providerID: String?
 
-    public var id: String { text }
+    public var id: String { providerID ?? text }
 
-    public init(text: String, status: Status) {
+    public init(text: String, status: Status, activeText: String? = nil, providerID: String? = nil) {
         self.text = text
         self.status = status
+        self.activeText = activeText
+        self.providerID = providerID
     }
 }
 
@@ -119,6 +123,7 @@ public struct TurnSummary: Codable, Equatable, Sendable {
     public var totalCostUSD: Double?
     public var usage: TurnUsage?
     public var message: String?
+    public var steps: [TodoItem]?
 
     public init(
         outcome: Outcome, durationMs: Int? = nil, inputTokens: Int? = nil, outputTokens: Int? = nil,

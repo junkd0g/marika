@@ -323,12 +323,15 @@ public struct ContextUsage: Codable, Equatable, Sendable {
 public struct ImageAttachment: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var path: String
     public var mediaType: String
+    public var name: String?
 
     public var id: String { path }
+    public var displayName: String { name ?? "Image" }
 
-    public init(path: String, mediaType: String) {
+    public init(path: String, mediaType: String, name: String? = nil) {
         self.path = path
         self.mediaType = mediaType
+        self.name = name
     }
 }
 

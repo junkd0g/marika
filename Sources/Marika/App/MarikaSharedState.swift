@@ -10,6 +10,7 @@ final class MarikaSharedState {
     @ObservationIgnored let store: Store
     let updates = AppUpdates()
     let pocket: PocketWorkspace
+    let remoteSpaces: RemoteSpaces
     let signIns = Dictionary(uniqueKeysWithValues: AgentKind.availableProviders.map { ($0, AgentSignIn()) })
     @ObservationIgnored let folderAccess = ProjectFolderAccess()
     var workspace = Workspace()
@@ -72,6 +73,7 @@ final class MarikaSharedState {
 
     init(store: Store?, pocketScope: String?) {
         pocket = PocketWorkspace(scope: pocketScope)
+        remoteSpaces = RemoteSpaces(scope: pocketScope)
         if let store {
             self.store = store
         } else {

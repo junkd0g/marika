@@ -224,33 +224,36 @@ private struct AgentReplyView: View {
     let session: SessionController
     let isLive: Bool
 
-    var body: some View {
-        let activity = items.filter {
-            switch $0.content {
-            case .thinking, .tool: true
-            default: false
+    private var sections: [[TranscriptItem]] {
+        var sections: [[TranscriptItem]] = []
+        var activity: [TranscriptItem] = []
+        for item in items {
+            if case .assistant = item.content {
+                if !activity.isEmpty {
+                    sections.append(activity)
+                    activity = []
+                }
+                sections.append([item])
+            } else {
+                activity.append(item)
             }
         }
+        if !activity.isEmpty { sections.append(activity) }
+        return sections
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(session.meta.agent.shortName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                if isLive {
-                    WorkingIndicator(session: session, writing: items.last.map {
-                        if case .assistant = $0.content { return true }
-                        return false
-                    } ?? false)
-                }
-            }
-            ForEach(items) { item in
-                if case .assistant(let text) = item.content {
+            Text(session.meta.agent.shortName)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            ForEach(sections, id: \.first?.id) { section in
+                if let item = section.first, case .assistant(let text) = item.content {
                     AssistantMessage(text: text, session: session)
+                } else {
+                    ActivityGroup(items: section, children: children, projectID: session.meta.projectID,
+                                  isLive: isLive && section.last?.id == items.last?.id)
                 }
-            }
-            if !activity.isEmpty {
-                ActivityGroup(items: activity, children: children, projectID: session.meta.projectID, isLive: isLive)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -438,51 +441,25 @@ private struct TurnEndRow: View {
     }
 
     var body: some View {
-        if let label {
-            HStack(spacing: 6) {
-                Text(label)
-                if let output = summary.outputTokens, output > 0 {
-                    Text("·")
-                    Text("\(Format.tokens(output)) tokens out")
-                }
-                if showsCost, let cost = summary.totalCostUSD {
-                    Text("·")
-                    Text("\(Format.cost(cost)) this session")
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            if let steps = summary.steps, !steps.isEmpty {
+                AgentStepsDisclosure(steps: steps)
             }
-            .font(.system(size: 11))
-            .foregroundStyle(.tertiary)
-        }
-    }
-}
-
-private struct WorkingIndicator: View {
-    let session: SessionController
-    let writing: Bool
-
-    private var label: String {
-        if session.phase == .waitingForUser { return "Waiting for you" }
-        if writing { return "Writing reply" }
-        return session.progressLabel
-    }
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 8) {
-                if session.phase == .waitingForUser {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attention)
-                } else {
-                    ProgressView().controlSize(.mini)
+            if let label {
+                HStack(spacing: 6) {
+                    Text(label)
+                    if let output = summary.outputTokens, output > 0 {
+                        Text("·")
+                        Text("\(Format.tokens(output)) tokens out")
+                    }
+                    if showsCost, let cost = summary.totalCostUSD {
+                        Text("·")
+                        Text("\(Format.cost(cost)) this session")
+                    }
                 }
-                Text(label).lineLimit(1).help(label)
-                if let start = session.turnStartedAt {
-                    Text(Format.duration(seconds: max(0, context.date.timeIntervalSince(start).rounded())))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                }
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
             }
-            .font(.system(size: 12))
-            .foregroundStyle(session.phase == .waitingForUser ? Theme.attention : Theme.action)
         }
     }
 }

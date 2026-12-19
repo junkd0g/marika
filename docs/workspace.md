@@ -15,7 +15,7 @@ Changes apply to the next turn in chats that use the default.
 ## Spaces and project navigation
 
 Click any Space at the top of the sidebar to switch to it. Choose **New Space** or press **⌥⌘N**, then name the Space and press Return. Use **…** to manage the active Space.
-Full-screen windows have **Exit Full Screen** and **Close Window** in the top right. Exit full screen before resizing, or press **⌘W** to close the focused window.
+In full screen, **Exit Full Screen** and **Close Window** are in the Spaces and project action menus. Press **⌃⌘F** to return to a resizable window or **⌘W** to close the focused window.
 Use **Control-Option-Left** or **Control-Option-Right** to move between Spaces with the keyboard.
 Each space remembers its last project, chat, and editor state. New
 projects belong to the current space. The folder picker names the destination and shows other
@@ -41,13 +41,40 @@ its own pins and five most recent tools. **⌘K** also finds tools, commands, pr
 Drag a shortcut by its handle to reorder it in the current space. Its context menu also offers
 **Move Up** and **Move Down**. Each space keeps its own order.
 
-### Pinned Context
+### Pinned files and message context
 
-Right-click a local project file in Code and choose **Pin to Space**. Open **Pinned Context**
+Right-click a local project file in Code and choose **Pin to Space**. Open **Pinned files**
 in the Space sidebar to open the file, add a note, or unpin it. Agents in local chats can look up
-pins in their Space and read the current file when relevant. **Use in This Chat** adds a UTF-8
-excerpt to your draft for review before sending. Pins follow their project if you move it to
-another Space.
+pins in their Space and read the current file when relevant. Pins follow their project if you move
+it to another Space.
+
+Use **+** in the chat composer to add an image, a saved file excerpt, or a pinned file.
+Click an attachment to preview it or use its **×** to remove it. **Context** shows the recipient and
+items included with the next message. After switching providers, choose **Review** to select the
+history to carry over or **Start fresh** to send the next message without it.
+
+### Agent progress
+
+While an agent works, the card above the composer shows its current action. Agent updates appear
+in the conversation as they arrive. Expand **Steps** to see the agent’s checklist with pending,
+in-progress, and completed items. When a turn ends, its reported steps stay in the conversation.
+
+### Remote Spaces
+
+On the host Mac, open a Space’s **…** menu and choose **Share this Space**. Select a private local
+network interface or a [configured Pocket relay](pocket.md#connect-from-any-network), then click
+**Start Sharing**. Grant Marika screen recording access when macOS prompts. Copy the pairing link
+and use **Connect Remote Space** in the Spaces menu on the other Mac. Pairing links expire after
+five minutes and can be used once.
+
+Select the paired Space in the sidebar to open its live view. Marika shares a dedicated window
+for that Space and its attached views. Click the canvas to send keyboard and pointer input.
+Edits, commands, and agent runs happen on the host. The viewer displays images in memory and
+saves the connection in Keychain. There is no clipboard sync or file download channel.
+
+Keep the shared window open and the host awake and reachable. You can leave the viewer while
+work runs and return to the same window. **Stop Sharing** or closing the shared window ends
+access. Start a new share and pair again after stopping the share or quitting the host app.
 
 ### Multiple windows
 

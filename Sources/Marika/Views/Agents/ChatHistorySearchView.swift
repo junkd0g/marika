@@ -30,7 +30,9 @@ struct ChatHistorySearchView: View {
             HStack {
                 Picker("Search in", selection: $projectID) {
                     Text("All projects").tag(nil as UUID?)
-                    ForEach(model.workspace.projects) { project in Text(project.name).tag(Optional(project.id)) }
+                    ForEach(model.hostedSpaceID == nil ? model.workspace.projects : model.spaceProjects) { project in
+                        Text(project.name).tag(Optional(project.id))
+                    }
                 }.frame(maxWidth: 280)
                 Spacer()
                 Text("Search stays on this Mac").font(.system(size: 11)).foregroundStyle(.secondary)

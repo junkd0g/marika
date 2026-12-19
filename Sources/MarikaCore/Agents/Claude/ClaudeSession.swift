@@ -41,7 +41,7 @@ public actor ClaudeSession: AgentSession {
         self.launch = launch
         settings = launch.settings
         conversationID = launch.conversationID
-        translator = ClaudeTranslator(workingDirectory: launch.sessionDirectory.path)
+        translator = ClaudeTranslator(workingDirectory: launch.sessionDirectory.path, savedPlan: launch.savedPlan)
         (events, sink) = AsyncStream.makeStream(of: AgentEvent.self)
     }
 
@@ -176,9 +176,15 @@ public actor ClaudeSession: AgentSession {
         if !launch.projectInstructions.isEmpty { arguments += ["--append-system-prompt", launch.projectInstructions] }
         for directory in launch.additionalDirectories { arguments += ["--add-dir", directory.path] }
 
-        let invocation = try launch.runtime?.invocation((["claude"] + arguments).map(WorkspaceRuntime.quote).joined(separator: " "), environment: launch.environment)
+        var environment = launch.environment
+        if environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == nil {
+            environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
+        }
+        let remoteCommand = "CLAUDE_CODE_ENABLE_TODO_TOOLS=\"${CLAUDE_CODE_ENABLE_TODO_TOOLS-1}\" "
+            + (["claude"] + arguments).map(WorkspaceRuntime.quote).joined(separator: " ")
+        let invocation = try launch.runtime?.invocation(remoteCommand, environment: environment)
         let process = LineProcess(
-            executable: invocation?.0 ?? launch.executable, arguments: invocation?.1 ?? arguments, environment: launch.environment,
+            executable: invocation?.0 ?? launch.executable, arguments: invocation?.1 ?? arguments, environment: environment,
             workingDirectory: launch.workingDirectory)
         do {
             try process.start()
