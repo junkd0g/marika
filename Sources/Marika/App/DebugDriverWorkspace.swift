@@ -114,7 +114,7 @@
                     "sessions": model.workspace.sessions.count]
                 log("projectTabs " + String(decoding: try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), as: UTF8.self))
             case "spaceCreate":
-                try await editSpaceUI(name: step["name"]?.string ?? "Work", color: step["color"]?.string ?? "teal", model: model)
+                try await editSpaceUI(name: step["name"]?.string ?? "Work", color: step["color"]?.string ?? "teal", keyboard: step["keyboard"]?.bool == true, model: model)
             case "spaceSwitch":
                 guard let space = model.workspace.spaces.first(where: { $0.name == step["name"]?.string }) else { throw DriverError("Space not found") }
                 if let root = window()?.contentView, let row = marker(in: root, named: "space-switch-" + space.id.uuidString) {

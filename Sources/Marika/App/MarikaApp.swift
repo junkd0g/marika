@@ -28,6 +28,7 @@ struct MarikaApp: App {
                 }
         }
         .defaultSize(Self.initialWindowSize)
+        .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(WorkflowRunner.requested ? .suppressed : .automatic)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
@@ -38,6 +39,7 @@ struct MarikaApp: App {
             AdditionalWorkspaceWindow(source: source, spaceID: request?.spaceID)
         }
         .defaultSize(Self.initialWindowSize)
+        .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .windowStyle(.hiddenTitleBar)
@@ -227,7 +229,12 @@ struct MarikaCommands: Commands {
             Button("Open Project…") { model.chooseProject() }
                 .keyboardShortcut("o")
             Button("New Space…") { showWorkspace(); model.showSpaceEditor() }
-                .disabled(model.workspaceLoadFailed)
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(!model.isReady || model.workspaceLoadFailed)
+            Button("Close Window") {
+                if let window = NSApp.keyWindow ?? NSApp.mainWindow { model.windows.close(window) }
+            }
+            .keyboardShortcut("w")
             Button("Go to File…") { model.showCode(quickOpen: true) }
                 .keyboardShortcut("p")
                 .disabled(model.selectedSession == nil)
@@ -265,6 +272,12 @@ struct MarikaCommands: Commands {
             }
             .keyboardShortcut("s")
             .disabled(model.activeEditor?.selectedDocument.map { !$0.isModified || $0.isSaving || $0.changedOnDisk } ?? true)
+        }
+        CommandGroup(after: .windowSize) {
+            if model.fullScreenTopInset > 0 {
+                Button("Exit Full Screen") { model.windows.window(for: model.windowID)?.toggleFullScreen(nil) }
+                    .keyboardShortcut("f", modifiers: [.command, .control])
+            }
         }
         CommandGroup(after: .textEditing) {
             Button(model.activeBrowser == nil ? "Find in File…" : "Find in Page…") {

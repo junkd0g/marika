@@ -120,7 +120,7 @@ struct CommandPaletteView: View {
         result.append(Action(id: "home", title: "Home", symbol: "house", shortcut: "", run: { model.showHome() }))
         result.append(Action(id: "library", title: "All tools", symbol: "square.grid.2x2", shortcut: "", run: model.showTools))
         result.append(Action(id: "chat-history", title: "Search Chat History…", symbol: "text.magnifyingglass", shortcut: "⇧⌘H", run: { model.showsChatHistorySearch = true }))
-        result.append(Action(id: "new-space", title: "New Space…", symbol: "square.stack.3d.up", shortcut: "", run: { model.showSpaceEditor() }))
+        result.append(Action(id: "new-space", title: "New Space…", symbol: "square.stack.3d.up", shortcut: "⌥⌘N", run: { model.showSpaceEditor() }))
         result.append(Action(id: "attention", title: "Inbox · Needs attention", symbol: "tray", shortcut: "⇧⌘I", run: { model.openSpaceSection(.attention) }))
         result.append(Action(id: "usage", title: "Usage Analytics", symbol: "chart.bar.xaxis", shortcut: "", run: { model.openSpaceSection(.usage) }))
         result += model.workspace.spaces.map { space in

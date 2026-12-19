@@ -14,6 +14,9 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
+            if model.fullScreenTopInset > 0 {
+                fullScreenWindowControls
+            }
             if let message = model.storageError ?? model.storageRecoveryNotice {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.attention)
@@ -94,8 +97,11 @@ struct RootView: View {
         .sheet(isPresented: $model.showsChatHistorySearch) {
             ChatHistorySearchView().environment(model)
         }
-        .sheet(isPresented: $model.showsSpaceEditor, onDismiss: { model.spaceEditorProjectID = nil }) {
-            SpaceEditorView(space: model.workspace.spaces.first { $0.id == model.editingSpaceID }).environment(model)
+        .sheet(item: $model.spaceEditor) { request in
+            SpaceEditorView(request: request,
+                space: model.workspace.spaces.first { $0.id == request.spaceID },
+                movingProject: request.projectID.flatMap(model.project(id:))?.name)
+                .environment(model)
         }
         .sheet(item: Binding(
             get: { model.previewProjectID.flatMap(model.project(id:)) },
@@ -115,6 +121,34 @@ struct RootView: View {
                 openSettings()
             }
         #endif
+    }
+
+    private var fullScreenWindowControls: some View {
+        HStack(spacing: 4) {
+            Spacer()
+            Button {
+                model.windows.window(for: model.windowID)?.toggleFullScreen(nil)
+            } label: {
+                Label("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left")
+            }
+            .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
+            .help("Return to a resizable window (⌃⌘F)")
+            .background(SpaceContentMarker(name: "window-exit-full-screen"))
+            Button {
+                if let window = model.windows.window(for: model.windowID) { model.windows.close(window) }
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(WorkspaceButtonStyle(kind: .quiet, compact: true))
+            .accessibilityLabel("Close Window")
+            .help("Close Window (⌘W)")
+            .background(SpaceContentMarker(name: "window-close-full-screen"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, model.fullScreenTopInset)
+        .padding(.bottom, 4)
+        .background(Theme.chrome)
+        .overlay(alignment: .bottom) { Divider() }
     }
 
     @ViewBuilder private var workspaceDetail: some View {

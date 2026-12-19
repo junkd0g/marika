@@ -657,7 +657,7 @@
             }
         }
 
-        static func editSpaceUI(name: String, color: String, editing id: UUID? = nil, model: AppModel) async throws {
+        static func editSpaceUI(name: String, color: String, editing id: UUID? = nil, keyboard: Bool = false, model: AppModel) async throws {
             guard let main = window() else { throw DriverError("No main window") }
             main.makeKeyAndOrderFront(nil)
             main.contentView?.layoutSubtreeIfNeeded()
@@ -667,12 +667,28 @@
             }
             for _ in 0..<40 where main.attachedSheet == nil { try await pause(0.05) }
             guard let sheet = main.attachedSheet, let root = sheet.contentView,
-                  let field = textField(in: root, placeholder: "e.g. Product, Personal, Research") else { throw DriverError("Space editor did not open") }
-            sheet.makeFirstResponder(field)
-            guard let input = field.currentEditor() as? NSTextView else { throw DriverError("Space name is not editable") }
-            input.insertText(name, replacementRange: NSRange(location: 0, length: (input.string as NSString).length))
-            try await run(["op": "clickMarker", "name": .string("space-color-" + color)], model)
-            try await run(["op": "clickMarker", "name": "space-editor-save"], model)
+                  let field = textField(in: root, placeholder: "e.g. Studio") else { throw DriverError("Space editor did not open") }
+            if keyboard {
+                guard let input = field.currentEditor(), sheet.firstResponder === input else {
+                    throw DriverError("Space name did not receive keyboard focus")
+                }
+                for character in name {
+                    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil,
+                        characters: String(character), charactersIgnoringModifiers: String(character),
+                        isARepeat: false, keyCode: 0) else { throw DriverError("Could not create a typing event") }
+                    sheet.sendEvent(event)
+                }
+                try await pause(0.1)
+                try await run(["op": "key", "code": 36], model)
+            } else {
+                sheet.makeFirstResponder(field)
+                guard let input = field.currentEditor() as? NSTextView else { throw DriverError("Space name is not editable") }
+                input.insertText(name, replacementRange: NSRange(location: 0, length: (input.string as NSString).length))
+                if id == nil { try await run(["op": "clickMarker", "name": "space-appearance"], model) }
+                try await run(["op": "clickMarker", "name": .string("space-color-" + color)], model)
+                try await run(["op": "clickMarker", "name": "space-editor-save"], model)
+            }
             for _ in 0..<60 { if main.attachedSheet == nil { break }; try await pause(0.05) }
             guard main.attachedSheet == nil else { throw DriverError("Space editor did not save and close") }
         }

@@ -1,9 +1,16 @@
-public let marikaCoreVersion = "0.3.7"
+public let marikaCoreVersion = "0.3.8"
 
 public let marikaReleaseNotes = """
 # What's new
 
-- Switch Spaces in one click at the top of the sidebar. The active Space has a checkmark. Use **+** to create another Space.
+- **New Space** is visible at the top of the sidebar. Type a name and press Return. Use **⌥⌘N** when the sidebar is hidden.
+- In full screen, the Spaces buttons stay clear of the macOS menu bar.
+- Full-screen windows have **Exit Full Screen** and **Close Window** controls. Exit full screen to resize, or use **⌘W** to close the focused window.
+- A new Space opens with shortcuts to a project folder, notes and tickets.
+
+## In 0.3.7
+
+- Switch Spaces in one click at the top of the sidebar. The active Space has a checkmark.
 - Start a draft from **Home**, or open a project’s **Overview** to see its tickets and Software Factory team.
 - Assign models to scope, implement, review and test a ticket. Inspect each attempt in **Work** before accepting changes.
 - Save code review drafts and choose how to create your first QA case.

@@ -23,6 +23,7 @@ final class WorkspaceWindows {
     private var attachedModelIDs = Set<UUID>()
     private var placementKeys: [UUID: String] = [:]
     private var savedPlacements: [String: Placement]?
+    @ObservationIgnored private var fullScreenCloseRequests: [Int: ContinuousClock.Instant] = [:]
 
     private struct Placement: Codable, Equatable {
         var displayID: String
@@ -65,6 +66,7 @@ final class WorkspaceWindows {
     }
 
     func detach(_ window: NSWindow) {
+        fullScreenCloseRequests[window.windowNumber] = nil
         if let model = windows.object(forKey: window) {
             savePlacement(of: model, in: window)
             placementKeys[model.windowID] = nil
@@ -131,6 +133,27 @@ final class WorkspaceWindows {
 
     func show(_ modelID: UUID) {
         window(for: modelID)?.makeKeyAndOrderFront(nil)
+    }
+
+    func close(_ window: NSWindow) {
+        guard window.attachedSheet == nil else { return }
+        if window.styleMask.contains(.fullScreen), windows.object(forKey: window) != nil {
+            let now = ContinuousClock.now
+            if let requested = fullScreenCloseRequests[window.windowNumber], requested.duration(to: now) < .seconds(2) {
+                return
+            }
+            fullScreenCloseRequests[window.windowNumber] = now
+            window.toggleFullScreen(nil)
+        } else {
+            window.performClose(nil)
+        }
+    }
+
+    func didExitFullScreen(_ window: NSWindow) {
+        guard let request = fullScreenCloseRequests.removeValue(forKey: window.windowNumber),
+              request.duration(to: .now) < .seconds(8) else { return }
+        // Complete the native close after AppKit has restored its window controls.
+        DispatchQueue.main.async { [weak window] in window?.performClose(nil) }
     }
 
     func window(for modelID: UUID) -> NSWindow? {

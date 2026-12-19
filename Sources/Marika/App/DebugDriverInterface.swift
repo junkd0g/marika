@@ -165,22 +165,9 @@
                 }
             case "fullScreen":
                 guard let main = window() else { throw DriverError("No main window") }
-                let desired = step["enabled"]?.bool ?? true
-                if main.styleMask.contains(.fullScreen) != desired {
-                    NSApp.activate()
-                    main.makeKeyAndOrderFront(nil)
-                    try await pause(0.2)
-                    let transition = WindowTransition()
-                    let observer = NotificationCenter.default.addObserver(forName: desired ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification, object: main, queue: .main) { _ in
-                        MainActor.assumeIsolated { transition.finished = true }
-                    }
-                    defer { NotificationCenter.default.removeObserver(observer) }
-                    main.toggleFullScreen(nil)
-                    for _ in 0..<140 where !transition.finished { try await pause(0.05) }
-                    guard transition.finished else { throw DriverError("Full-screen transition did not finish") }
-                }
-                guard main.styleMask.contains(.fullScreen) == desired else { throw DriverError("Full-screen transition failed") }
-                try await pause(0.2)
+                try await setFullScreen(in: main, enabled: step["enabled"]?.bool ?? true)
+            case "workspaceFullScreen":
+                try await checkWorkspaceFullScreen(model)
             case "toolbarCheck":
                 guard let main = window(), main.toolbar?.isVisible != true else { throw DriverError("An empty native toolbar is reserving space") }
                 log("Native toolbar removed; fullScreen=\(main.styleMask.contains(.fullScreen))")

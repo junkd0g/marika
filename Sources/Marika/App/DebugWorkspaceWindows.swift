@@ -117,6 +117,79 @@ extension DebugDriver {
         log("Workspace windows passed: separate Space and menu focus, shared chat data, browser handoff, and restored display, frame and tool")
     }
 
+    static func setFullScreen(in window: NSWindow, enabled: Bool) async throws {
+        if window.styleMask.contains(.fullScreen) != enabled {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            try await pause(0.2)
+            let transition = WindowTransition()
+            let event = enabled ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification
+            let observer = NotificationCenter.default.addObserver(forName: event, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { transition.finished = true }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            window.toggleFullScreen(nil)
+            for _ in 0..<140 where !transition.finished { try await pause(0.05) }
+            guard transition.finished else { throw DriverError("Full-screen transition did not finish") }
+        }
+        guard window.styleMask.contains(.fullScreen) == enabled else { throw DriverError("Full-screen transition failed") }
+        try await pause(0.2)
+    }
+
+    static func checkWorkspaceFullScreen(_ primary: AppModel) async throws {
+        guard let main = primary.windows.window(for: primary.windowID) else { throw DriverError("Missing primary window") }
+        try await setFullScreen(in: main, enabled: true)
+        guard primary.fullScreenTopInset > 0, let root = main.contentView else {
+            throw DriverError("The full-screen workspace did not reserve room for the system menu bar")
+        }
+        for name in ["space-create", "space-options", "window-exit-full-screen", "window-close-full-screen"] {
+            guard let control = marker(in: root, named: name),
+                  control.convert(control.bounds, to: root).maxY <= root.bounds.maxY - primary.fullScreenTopInset else {
+                throw DriverError("The system menu-bar area overlaps " + name)
+            }
+        }
+
+        try await editSpaceUI(name: "Full Screen Test", color: "teal", keyboard: true, model: primary)
+        guard primary.selectedSpace.name == "Full Screen Test", main.styleMask.contains(.fullScreen) else {
+            throw DriverError("New Space didn't activate while full screen")
+        }
+        try performWorkspaceMenuItem(workspaceMenuItem("New Window", in: "File"))
+        for _ in 0..<60 where primary.windows.models.count < 2 { try await pause(0.05) }
+        guard let secondary = primary.windows.models.first(where: { $0 !== primary }),
+              let side = primary.windows.window(for: secondary.windowID),
+              secondary.selectedSpace.id == primary.selectedSpace.id else {
+            throw DriverError("New Window from full screen did not open the current Space independently")
+        }
+        try await setFullScreen(in: side, enabled: true)
+        try await run(["op": "clickMarker", "name": "window-exit-full-screen"], secondary)
+        for _ in 0..<140 where side.styleMask.contains(.fullScreen) || secondary.fullScreenTopInset > 0 {
+            try await pause(0.05)
+        }
+        guard !side.styleMask.contains(.fullScreen), secondary.fullScreenTopInset == 0,
+              side.styleMask.contains(.resizable), side.standardWindowButton(.closeButton)?.isEnabled == true else {
+            throw DriverError("The secondary window did not regain its native resizable frame and close button")
+        }
+        let originalWidth = side.frame.width
+        side.setContentSize(NSSize(width: originalWidth > 1030 ? 980 : 1080, height: 650))
+        guard abs(side.frame.width - originalWidth) > 10 else { throw DriverError("The secondary window would not resize") }
+
+        try await setFullScreen(in: side, enabled: true)
+        let close = try workspaceMenuItem("Close Window", in: "File")
+        guard close.keyEquivalent == "w", close.keyEquivalentModifierMask == .command else {
+            throw DriverError("Close Window must use Command-W")
+        }
+        guard let content = side.contentView, let closeControl = marker(in: content, named: "window-close-full-screen") else {
+            throw DriverError("The second full-screen window did not provide a close button")
+        }
+        try await click(closeControl, in: side)
+        for _ in 0..<140 where side.isVisible { try await pause(0.05) }
+        guard !side.isVisible, primary.windows.models.count == 1, main.styleMask.contains(.fullScreen) else {
+            throw DriverError("Closing the full-screen secondary window did not preserve the original window")
+        }
+        try await setFullScreen(in: main, enabled: false)
+        log("Full-screen Space creation, secondary window exit, resize and close passed")
+    }
+
     private static func workspaceMenuItem(_ title: String, in name: String) throws -> NSMenuItem {
         guard let root = NSApp.mainMenu else { throw DriverError("No application menu") }
         root.update()

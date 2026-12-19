@@ -52,18 +52,39 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
                     }
                 })
             }
-            for name in [NSWindow.didUpdateNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.apply() }
+            })
+            for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification, NSWindow.didChangeScreenNotification] {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.apply() }
+                    MainActor.assumeIsolated {
+                        guard let self, let window = self.attachedWindow else { return }
+                        self.apply()
+                        self.updateFullScreenInset()
+                        if name == NSWindow.didExitFullScreenNotification {
+                            self.model?.windows.didExitFullScreen(window)
+                        }
+                    }
                 })
             }
             apply()
+            Task { @MainActor [weak self] in self?.updateFullScreenInset() }
         }
+
         func apply() {
             guard let window else { return }
             if window.toolbar?.isVisible == true { window.toolbar?.isVisible = false }
             if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
             if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
+        }
+
+        private func updateFullScreenInset() {
+            guard let window = attachedWindow, let model else { return }
+            // The titlebar-less window extends behind the system menu bar in full screen.
+            let inset = window.styleMask.contains(.fullScreen)
+                ? max(24, NSApp.mainMenu?.menuBarHeight ?? 0, window.screen?.safeAreaInsets.top ?? 0)
+                : 0
+            if model.fullScreenTopInset != inset { model.fullScreenTopInset = inset }
         }
         func stopObserving() {
             for observer in observers { NotificationCenter.default.removeObserver(observer) }

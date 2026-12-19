@@ -233,8 +233,19 @@ private struct SpaceSwitcher: View {
         VStack(spacing: 4) {
             HStack(spacing: 6) {
                 Text("Spaces").font(.system(size: 13, weight: .semibold))
-                Text(model.workspace.spaces.count.formatted()).font(.caption).foregroundStyle(.secondary)
-                Spacer()
+                Spacer(minLength: 4)
+                Button { model.showSpaceEditor() } label: {
+                    Label("New Space", systemImage: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.action)
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                        .background(Theme.selection, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(!model.isReady)
+                .help("Create a Space (⌥⌘N)")
+                .background(SpaceContentMarker(name: "space-create"))
                 Menu {
                     SpaceMenuActions(space: model.selectedSpace, requestDeletion: requestDeletion)
                 } label: {
@@ -242,12 +253,8 @@ private struct SpaceSwitcher: View {
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("Space options").help("Manage " + model.selectedSpace.name)
-                Button { model.showSpaceEditor() } label: {
-                    Image(systemName: "plus").frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("New Space").help("New Space")
-                .background(SpaceContentMarker(name: "space-create"))
-            }.padding(.leading, 20).padding(.trailing, 12).frame(height: 28)
+                .background(SpaceContentMarker(name: "space-options"))
+            }.padding(.leading, 16).padding(.trailing, 10).frame(height: 30)
             if model.workspace.spaces.count <= visibleRows {
                 rows
             } else {

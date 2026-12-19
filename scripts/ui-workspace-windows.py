@@ -44,18 +44,19 @@ with tempfile.TemporaryDirectory(prefix="marika-windows-") as temporary:
     screenshots.mkdir(parents=True, exist_ok=True)
     driver = root / "driver.json"
     driver.write_text(json.dumps([{"op": "wait", "seconds": 1},
-                                  {"op": "workspaceWindows", "directory": str(screenshots)}, {"op": "quit"}]))
+                                  {"op": "workspaceWindows", "directory": str(screenshots)},
+                                  {"op": "workspaceFullScreen"}, {"op": "quit"}]))
     environment = dict(MARIKA_DEMO="1", MARIKA_DATA=str(data), MARIKA_DRIVER=str(driver))
     if arguments.app:
         log = root / "launch.log"
         launch = ["/usr/bin/open", "-n", "-W", "--stderr", str(log)]
         for key, value in environment.items():
             launch.extend(["--env", f"{key}={value}"])
-        result = subprocess.run(launch + [str(app)], timeout=75)
+        result = subprocess.run(launch + [str(app)], timeout=100)
         output = log.read_text() if log.exists() else ""
         print(output, end="")
         if result.returncode != 0 or "[driver] Workspace windows passed:" not in output or "[driver] FAILED" in output:
             raise SystemExit("The bundle did not pass the macOS launch and window test.")
     else:
-        subprocess.run([str(repo / ".build/debug/Marika")], check=True, timeout=75,
+        subprocess.run([str(repo / ".build/debug/Marika")], check=True, timeout=100,
                        env=dict(os.environ, **environment))

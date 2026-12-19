@@ -109,4 +109,15 @@ direct = run('one-click', steps)
 assert [state['selectedSpace'] for state in direct] == order, direct
 assert [state['selectedProject'] for state in direct] == ['Studio', 'Studio', 'Research', '', 'Studio'], direct
 assert direct[-1]['drafts'][sessions[0]['id']] == 'Keep this Personal draft.', direct
-print('One-click switching, Space controls, shortcut dragging, shared folders, drafts and restart passed. Screenshots and logs:', root)
+
+# Name and Return should be sufficient, even when the new row needs scrolling.
+keyboard = run('keyboard-create', [
+    step('wait', seconds=1), step('size', width=900, height=600),
+    step('shortcut', key='n', option=True, exactMenu=True, menuTitle='New Space…'),
+    step('assertMarker', name='space-editor'), step('key', code=53),
+    step('assertMarker', name='space-editor', present=False),
+    step('spaceCreate', name='Weekend', keyboard=True), step('spacesState'), step('quit'),
+])
+assert keyboard[0]['selectedSpace'] == 'Weekend' and keyboard[0]['selectedProject'] == '', keyboard
+assert keyboard[0]['spaces'] == [space['name'] for space in spaces] + ['Weekend'], keyboard
+print('Space creation by name and Return, menu cancellation, one-click switching, shortcut dragging, shared folders, drafts and restart passed. Diagnostics:', root)

@@ -80,9 +80,8 @@ final class AppModel {
     private var windowChats: [UUID: UUID] = [:]
     private var windowSections: [UUID: SpaceSection] = [:]
     var windowLayouts: [UUID: ProjectLayout] = [:]
-    var showsSpaceEditor = false
-    var editingSpaceID: UUID?
-    var spaceEditorProjectID: UUID?
+    var spaceEditor: SpaceEditorRequest?
+    var fullScreenTopInset: CGFloat = 0
     var showsProjectSidebar = true
     var showsInspector = false {
         didSet {
@@ -745,20 +744,24 @@ final class AppModel {
     }
 
     func showSpaceEditor(_ id: UUID? = nil, movingProjectID: UUID? = nil) {
-        editingSpaceID = id
-        spaceEditorProjectID = movingProjectID
-        showsSpaceEditor = true
+        guard isReady, !workspaceLoadFailed, spaceEditor == nil else { return }
+        spaceEditor = SpaceEditorRequest(spaceID: id, projectID: movingProjectID)
     }
 
     @discardableResult
-    func saveSpace(_ id: UUID?, name: String, color: ProjectSpaceColor, symbol: String) -> Bool {
-        if let id {
+    func saveSpace(_ request: SpaceEditorRequest, name: String, color: ProjectSpaceColor, symbol: String) -> Bool {
+        guard spaceEditor?.id == request.id, !workspaceLoadFailed else { return false }
+        if let id = request.spaceID {
             guard workspace.editSpace(id, name: name, color: color, symbol: symbol) else { return false }
         } else {
-            guard let space = workspace.createSpace(name: name, color: color, symbol: symbol) else { return false }
-            if let projectID = spaceEditorProjectID { workspace.moveProject(projectID, to: space.id) }
+            var updated = workspace
+            guard let space = updated.createSpace(name: name, color: color, symbol: symbol) else { return false }
+            if let projectID = request.projectID, !updated.moveProject(projectID, to: space.id) { return false }
+            workspace = updated
             selectSpace(space.id)
+            showsProjectSidebar = true
         }
+        spaceEditor = nil
         scheduleSave()
         return true
     }
