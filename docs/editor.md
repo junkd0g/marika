@@ -100,6 +100,10 @@ Open **Terminal** (⌘9, or Control + backtick) for interactive shells in the pr
 opens another shell; closing a shell stops its processes. **Send output to chat** adds the current
 terminal output to your draft. Project actions run in the selected shell.
 
+With more than one shell open, hold **Control** and press **Tab** to browse recent shells by
+name, starting folder, and process status. Hold **Shift** to move backward. Release **Control**
+to switch, or press **Esc** to cancel. The **Switch shell** toolbar button opens the same list.
+
 The **▶ Run** button on a shell block in Chat opens a separate command tab, preserving the
 selected shell. It uses that chat's project or agent-worktree folder and retains the output and
 exit status when the command finishes. See [running a proposed command](workspace.md#run-a-proposed-terminal-command).

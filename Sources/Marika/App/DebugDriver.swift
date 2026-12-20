@@ -507,6 +507,97 @@
             log("Real Go autocomplete with Tab and undo, hover docs, signatures, inline quick fixes, and stale-action protection passed")
         }
 
+        static func testTerminalSwitcher(_ model: AppModel) async throws {
+            guard let project = model.selectedProject, let meta = model.selectedSession,
+                  let main = window(), let content = main.contentView else { throw DriverError("Missing terminal fixture") }
+            model.switchPanel(.terminal)
+            guard let terminal = model.projectRuntimeTools[project.id]?.terminal, let first = terminal.current,
+                  let command = ChatTerminalCommand(language: "sh", text: "exit 7") else {
+                throw DriverError("Missing shell or command fixture")
+            }
+            terminal.run(command, invocation: try command.invocation(project: project, session: meta, environment: model.gitEnvironment),
+                         environment: model.gitEnvironment)
+            guard let finished = terminal.current else { throw DriverError("Command shell did not open") }
+            terminal.add(at: project.url, name: "Another shell", environment: model.gitEnvironment)
+            guard let third = terminal.current else { throw DriverError("Third shell did not open") }
+            NSApp.activate()
+            main.makeKeyAndOrderFront(nil)
+            main.makeMain()
+            try await pause(0.5)
+            if !main.isKeyWindow { main.becomeKey() }
+            try await click(third.view, in: main)
+            guard main.firstResponder === third.view, terminal.status(for: finished) == "Exit 7" else {
+                throw DriverError("Missing terminal focus or command exit status")
+            }
+
+            func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) async throws {
+                guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: main.windowNumber,
+                    context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
+                else { throw DriverError("Could not construct a terminal key event") }
+                NSApp.sendEvent(event)
+                try await pause(0.2)
+            }
+            func releaseControl() async throws {
+                guard let event = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: main.windowNumber,
+                    context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 59)
+                else { throw DriverError("Could not construct a Control release") }
+                NSApp.sendEvent(event)
+                try await pause(0.2)
+            }
+            func isShowingSwitcher() -> Bool {
+                marker(in: content, named: "terminal-session-switcher") != nil
+            }
+
+            try await key(48, "\t", .control)
+            guard isShowingSwitcher(), terminal.selected == third.id else {
+                throw DriverError("Control-Tab did not preview a shell (key=\(main.isKeyWindow), pane=\(String(describing: model.commandPanel)), shell unchanged=\(terminal.selected == third.id))")
+            }
+            try await releaseControl()
+            guard !isShowingSwitcher(), terminal.selected == finished.id, main.firstResponder === finished.view,
+                  terminal.output().contains("[Command finished · exit 7]") else {
+                throw DriverError("Control release did not select and focus the existing command shell")
+            }
+            try await key(48, "\t", [.control, .shift])
+            try await releaseControl()
+            guard terminal.selected == first.id else { throw DriverError("Reverse cycling did not wrap in recency order") }
+            try await key(48, "\t", .control)
+            try await key(53, "\u{1b}", .control)
+            try await releaseControl()
+            guard !isShowingSwitcher(), terminal.selected == first.id else { throw DriverError("Escape did not cancel without switching") }
+
+            model.switchPanel(.browser)
+            model.setSplit(.terminal)
+            guard let browser = model.activeBrowser else { throw DriverError("Missing focused browser fixture") }
+            browser.newTab()
+            try await pause(0.2)
+            guard let address = textField(in: content, placeholder: "Search or enter address"),
+                  main.makeFirstResponder(address) else { throw DriverError("Browser pane did not take keyboard focus") }
+            try await key(48, "\t", .control)
+            guard !isShowingSwitcher() else { throw DriverError("The Terminal switcher appeared in Browser") }
+            try await releaseControl()
+            guard terminal.selected == first.id else {
+                throw DriverError("The Terminal split intercepted input in Browser")
+            }
+
+            model.switchPanel(.code)
+            model.setSplit(.terminal)
+            let editor = model.editor(for: project)
+            await editor.open("README.md")
+            try await pause(0.2)
+            guard let code = textViews(in: content).compactMap({ $0 as? CodeEditingTextView })
+                    .first(where: { $0.documentID == editor.selectedDocumentID }),
+                  main.makeFirstResponder(code) else { throw DriverError("Code pane did not take keyboard focus") }
+            try await key(48, "\t", .control)
+            guard !isShowingSwitcher() else { throw DriverError("The Terminal switcher appeared in Code") }
+            try await releaseControl()
+            guard terminal.selected == first.id else {
+                throw DriverError("The Terminal split intercepted input in Code")
+            }
+            log("Terminal shell switching, reverse cycling, cancel, focus, exit status, and split-pane isolation passed")
+        }
+
         static func testProjectTabs(_ step: JSONValue, _ model: AppModel) async throws {
             guard let project = model.selectedProject, let sourceID = model.selectedSessionID,
                   let other = model.workspace.projects.first(where: { $0.id != project.id }), let main = window() else {

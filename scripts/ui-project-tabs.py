@@ -54,4 +54,6 @@ editor = next(json.loads(line.split('[driver] code ', 1)[1]) for line in lines i
 chat = next(json.loads(line.split('[driver] state ', 1)[1]) for line in lines if '[driver] state ' in line)
 assert editor['path'] == 'README.md' and editor['modified'], editor
 assert chat['draft'] == 'Keep this chat draft when closing tools.', chat
-print('Project tabs, native closing, active work, drafts and restart checks passed. Screenshots and logs:', root)
+lines = run('terminal-switcher', [step('wait', seconds=1), step('terminalSwitcherTest'), step('quit')])
+assert any('Terminal shell switching' in line for line in lines), lines
+print('Project tabs, native closing, active work, drafts, restart and Terminal switching passed. Screenshots and logs:', root)

@@ -70,6 +70,8 @@
                 try await pause(1)
                 guard let output = model.projectRuntimeTools[project.id]?.terminal?.output(), output.contains("MARIKA_TERMINAL_OK"), output.contains(project.url.lastPathComponent) else { throw DriverError("Interactive terminal output missing") }
                 log("Interactive terminal passed")
+            case "terminalSwitcherTest":
+                try await testTerminalSwitcher(model)
             case "toolSettingsTest":
                 guard let project = model.selectedProject else { throw DriverError("No project") }
                 var tools = ProjectTools()
