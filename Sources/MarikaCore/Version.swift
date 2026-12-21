@@ -1,7 +1,12 @@
-public let marikaCoreVersion = "0.3.9"
+public let marikaCoreVersion = "0.4.0"
 
 public let marikaReleaseNotes = """
 # What's new
+
+- Marika has a new macOS app icon.
+- In **Terminal**, hold **Control** and press **Tab** to browse recent shells. Each row shows the shell name, starting folder, and process status. Release **Control** to switch or press **Esc** to cancel.
+
+## In 0.3.9
 
 - **Remote Spaces** connect two Macs to a shared Marika window. Open the Space menu on the host and choose **Share this Space**. On the other Mac, choose **Connect Remote Space**. Projects, edits, and agent runs stay on the host.
 - **Context** shows the recipient and attachments for the next message. Use **+** for files, images, and pinned files, and review which history to carry over when switching providers.
