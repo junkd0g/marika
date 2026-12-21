@@ -130,18 +130,58 @@ extension AppModel {
     func setSplit(_ secondary: ProjectPanel?, stacked: Bool? = nil) {
         guard let project = selectedProject else { return }
         var saved = layout(for: project.id)
+        if secondary == nil, saved.secondary != nil {
+            saved.exitSplit(keeping: focusedPanels[project.id])
+            updateLayout(saved, for: project.id)
+            selectProjectTab(saved.panel)
+            return
+        }
         saved.panel = projectTabs[project.id] ?? .conversation
         saved.secondary = secondary == saved.panel ? nil : secondary
         if let stacked { saved.stacked = stacked }
         if let secondary = saved.secondary { preparePanel(secondary, for: project) }
         updateLayout(saved, for: project.id)
     }
+
+    func openProjectSplit(with tab: ProjectPanel) {
+        guard let project = selectedProject else { return }
+        var saved = layout(for: project.id)
+        guard saved.openTabs.contains(tab), tab != saved.panel, tab != saved.secondary else { return }
+        // When replacing a pair, keep the pane the user was working in.
+        saved.exitSplit(keeping: focusedPanels[project.id])
+        guard saved.splitTab(tab, at: .right) else { return }
+        preparePanel(tab, for: project)
+        updateLayout(saved, for: project.id)
+        focusProjectPane(tab, in: project)
+    }
+
+    private func focusProjectPane(_ tab: ProjectPanel, in project: Project) {
+        focusedPanels[project.id] = tab
+        switch tab {
+        case .conversation: composerFocusRequest = UUID()
+        case .code: editors[project.id]?.focusEditor()
+        case .terminal: projectRuntimeTools[project.id]?.terminal?.current?.view.requestFocus()
+        case .browser: projectRuntimeTools[project.id]?.browser?.focusSelectedPage()
+        default: break
+        }
+    }
+
     func switchPanel(_ tab: ProjectPanel) {
         guard let project = selectedProject else { return }
         openSpaceSection(.projects)
         var saved = layout(for: project.id)
-        saved.openTab(tab)
         if let tool = WorkspaceTool.find(tab.rawValue) { rememberTool(tool) }
+        if let pair = saved.splitTabs, pair.contains(tab) {
+            if saved.secondary == nil {
+                saved.openTab(pair.first)
+                preparePanel(pair.first, for: project)
+                preparePanel(pair.second, for: project)
+                updateLayout(saved, for: project.id)
+            }
+            focusProjectPane(tab, in: project)
+            return
+        }
+        saved.openTab(tab)
         updateLayout(saved, for: project.id)
         selectProjectTab(tab)
     }
@@ -150,6 +190,7 @@ extension AppModel {
         guard let project = selectedProject else { return }
         var saved = layout(for: project.id)
         guard saved.closeTab(tab) else { return }
+        if let secondary = saved.secondary { preparePanel(secondary, for: project) }
         updateLayout(saved, for: project.id)
         selectProjectTab(saved.panel)
     }

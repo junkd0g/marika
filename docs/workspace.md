@@ -326,15 +326,22 @@ when you reopen it. **⌃Tab / ⌃⇧Tab** cycle through open tabs; **⌘1–9**
 
 ## Split workspace
 
+Right-click another open project tab and choose **Open in Split View**. The current view stays
+on the left and the selected tab opens on the right. Drag the divider to resize the panes.
+Click a different tab to work elsewhere, then click either half of the joined tab to return.
+Choose **Exit Split** to keep the focused view on screen and leave both tabs open.
+
+The same commands work on web page tabs inside **Browser**. Each page has its own address bar
+and history. A project can have one pair of project tabs and one pair of web pages at a time.
+
 Open a view from **+**, then drag its tab toward an edge of the workspace content. The outer
 quarter at each edge is a drop target; the center does not change the layout. A highlighted half
 shows the proposed placement. Drop at **left** or **right** for side-by-side views, or **top** or
 **bottom** to stack them. A split contains two different views; moving an existing pane retains
 its partner where possible. Replaced views remain available as tabs.
 
-For the same placement without dragging, right-click a tab and choose **Split Code right**,
-**Split Browser bottom**, or another directional action. Drag the divider to resize the panes.
-Use the split menu in the toolbar to change orientation or **Close Split**. Files, drafts and
+For the same placement without dragging, right-click a project tab and choose **Split Position**,
+then pick a direction. Use the toolbar’s **…** menu to change orientation. Files, drafts and
 browser pages stay with the project. See the [split screenshots](screenshots.md#side-by-side-workspace).
 
 ## Project channels and agent conversations

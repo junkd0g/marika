@@ -4,6 +4,44 @@ import Testing
 @testable import MarikaCore
 
 struct ProjectTabTests {
+    @Test func splitIsOneTabWhenSwitchingAwayAndBack() throws {
+        var layout = ProjectLayout()
+        layout.openTab(.code)
+        layout.splitTab(.terminal, at: .right)
+        layout.splitFraction = 0.62
+        layout.openTab(.browser)
+        #expect(layout.panel == .browser && layout.secondary == nil)
+        #expect(layout.tabStrip == [.conversation, .code, .browser])
+        #expect(layout.adjacentTab(-1) == .code)
+        var restored = try JSONDecoder().decode(ProjectLayout.self, from: JSONEncoder().encode(layout))
+        restored.openTab(.code)
+        #expect(restored.panel == .code && restored.secondary == .terminal)
+        #expect(restored.splitFraction == 0.62)
+        #expect(restored.adjacentTab(1) == .browser)
+        restored.exitSplit(keeping: .terminal)
+        #expect(restored.panel == .terminal && restored.splitTabs == nil)
+        #expect(restored.tabStrip == [.conversation, .code, .terminal, .browser])
+    }
+
+    @Test func closingOrReplacingAPairLeavesNoHiddenMembers() {
+        var layout = ProjectLayout()
+        layout.openTab(.browser)
+        layout.splitTab(.conversation, at: .right)
+        layout.openTab(.code)
+        #expect(layout.tabStrip == [.browser, .code])
+        layout.closeTab(.code)
+        #expect(layout.panel == .browser && layout.secondary == .conversation)
+        layout.openTab(.terminal)
+        layout.closeTab(.browser)
+        #expect(layout.splitTabs == nil && layout.tabStrip == [.conversation, .terminal])
+        layout.splitTab(.code, at: .right)
+        layout.openTab(.conversation)
+        layout.splitTab(.stats, at: .right)
+        #expect(layout.tabStrip == [.conversation, .terminal, .code])
+        layout.closeOtherTabs(keeping: .code)
+        #expect(layout.splitTabs == nil && layout.tabStrip == [.conversation, .code])
+    }
+
     @Test func draggedViewsSplitAtEachEdgeAndPersist() throws {
         for edge in ProjectSplitEdge.allCases {
             var layout = ProjectLayout()

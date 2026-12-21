@@ -9,14 +9,9 @@ struct ProjectBrowserView: View {
     let project: Project
     var isVisible: Bool
     @State private var detectedPreview: PreviewConfiguration?
-    @State private var address = ""
     @State private var hoveredTab: UUID?
-    @State private var suggestionIndex: Int?
-    @State private var showsSiteInfo = false
-    @State private var showsFind = false
     @State private var showsPreviewLogs = false
-    @FocusState private var addressFocused: Bool
-    @FocusState private var findFocused: Bool
+    @State private var dragStart: CGFloat?
 
     private func chooseAgentAccess() {
         if browser.agentAccessEnabled { browser.agentAccessEnabled = false; return }
@@ -38,67 +33,14 @@ struct ProjectBrowserView: View {
         if alert.runModal() == .alertSecondButtonReturn { Task { await browser.attachFeedback() } }
     }
 
-    private var suggestions: [BrowserLocation] { browser.library.suggestions(for: address, limit: 5) }
-    private var canRecoverPreview: Bool {
-        PreviewRecovery.matches(browser.selectedPage?.url, configuration: project.previewConfiguration ?? detectedPreview,
-            runningAddress: model.projectRuntimeTools[project.id]?.preview?.address)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             if project.previewConfiguration != nil || detectedPreview != nil || model.projectRuntimeTools[project.id]?.preview != nil {
                 previewBar
             }
             if browser.pages.count > 1 { tabs }
-            navigation.zIndex(10)
-            if let page = browser.selectedPage, let agent = browser.agentTabs[page.id] {
-                HStack(spacing: 8) {
-                    Label(agent.paused ? "You control this tab" : "Agent-controlled tab",
-                          systemImage: agent.paused ? "hand.raised" : "cursorarrow.motionlines")
-                    if let action = agent.action, !agent.paused {
-                        Text(action.dropFirst("browser_".count).replacingOccurrences(of: "_", with: " ").capitalized)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(agent.paused ? "Return to agent" : "Take over") {
-                        browser.setAgentPaused(!agent.paused, pageID: page.id)
-                    }
-                }
-                .font(.caption).padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Theme.panel)
-            }
-            GeometryReader { geometry in
-                Rectangle().fill(Color.accentColor)
-                    .frame(width: geometry.size.width * (browser.selectedPage?.isLoading == true ? max(0.03, browser.selectedPage?.progress ?? 0) : 0))
-                    .animation(.easeOut(duration: 0.2), value: browser.selectedPage?.progress)
-            }
-            .frame(height: 2).background(Theme.hairline)
-            if let error = browser.errorMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.attention)
-                    Text(error).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button { browser.errorMessage = nil } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain).accessibilityLabel("Dismiss browser error")
-                }
-                .padding(12).background(Theme.attention.opacity(0.08))
-            }
-            if let page = browser.selectedPage, page.isRecording {
-                Label("Recording QA journey", systemImage: "record.circle.fill")
-                    .foregroundStyle(Theme.attention).padding(6)
-            }
-            if showsFind { findBar }
-            if browser.annotation != nil { annotationForm }
-            if browser.selectedPage?.isAnnotating == true {
-                HStack {
-                    Label("Click an element in the page to leave feedback.", systemImage: "cursorarrow")
-                    Spacer()
-                    Button("Cancel") { Task { await browser.annotate() } }
-                }
-                .font(.system(size: 12)).padding(10).background(Color.accentColor.opacity(0.08))
-            }
             HStack(spacing: 0) {
-                pageContent
+                panes
                 if showsPreviewLogs, let preview = model.projectRuntimeTools[project.id]?.preview {
                     Divider()
                     PreviewLogView(preview: preview).frame(width: 270)
@@ -108,31 +50,58 @@ struct ProjectBrowserView: View {
             footer
         }
         .background(Theme.canvas)
-        .sheet(isPresented: $browser.showsHistory) { BrowserLibraryView(browser: browser) }
-        .onAppear { syncAddress() }
         .task(id: browser.selectedPage?.navigationError) {
             let root = project.url
             let detected = await Task.detached { ProjectPreview.detect(at: root) }.value
             if !Task.isCancelled { detectedPreview = detected }
         }
-        .onChange(of: browser.selectedPageID) { _, _ in
-            addressFocused = false
-            syncAddress()
-            suggestionIndex = nil
-        }
-        .onChange(of: browser.selectedPage?.url) { _, _ in
-            if !addressFocused { syncAddress() }
-        }
-        .onChange(of: address) { _, _ in suggestionIndex = nil }
-        .onChange(of: browser.addressFocusRequest) { _, _ in focusAddress() }
-        .onChange(of: browser.findRequest) { _, _ in focusFind() }
-        .onChange(of: addressFocused) { _, focused in
-            if focused {
-                DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+        .sheet(isPresented: $browser.showsHistory) { BrowserLibraryView(browser: browser) }
+    }
+
+    // Each WKWebView keeps one stable host across splitting, resizing and tab switches.
+    private var panes: some View {
+        GeometryReader { geometry in
+            let split = browser.visibleSplit
+            let width = geometry.size.width
+            let available = max(0, width - 8)
+            let minimum = min(240, available / 2)
+            let left = min(available - minimum, max(minimum, floor(available * browser.splitFraction)))
+            ZStack(alignment: .topLeading) {
+                ForEach(browser.pages) { page in
+                    let right = page.id == split?.second
+                    let visible = isVisible && (page.id == browser.selectedPageID || split?.contains(page.id) == true)
+                    let paneWidth = split == nil || !visible ? width : right ? available - left : left
+                    BrowserPagePane(browser: browser, project: project, page: page, isVisible: visible,
+                                    width: paneWidth, detectedPreview: detectedPreview,
+                                    chooseAgentAccess: chooseAgentAccess, attachScreenshot: attachScreenshot)
+                        .frame(width: paneWidth, height: geometry.size.height)
+                        .background {
+                            if visible && split != nil {
+                                WorkspacePaneFocus(isVisible: true) {
+                                    if browser.selectedPageID != page.id { browser.selectedPageID = page.id }
+                                }
+                            }
+                        }
+                        .clipped().offset(x: right ? left + 8 : 0)
+                        .opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
+                }
+                if split != nil {
+                    Rectangle().fill(Theme.chrome)
+                        .overlay { Capsule().fill(.secondary).frame(width: 3, height: 34) }
+                        .frame(width: 8, height: geometry.size.height)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                            .onChanged { value in
+                                if dragStart == nil { dragStart = left }
+                                let position = (dragStart ?? left) + value.translation.width
+                                browser.splitFraction = min(available - minimum, max(minimum, position)) / max(available, 1)
+                            }
+                            .onEnded { _ in dragStart = nil })
+                        .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                        .help("Drag to resize the split")
+                        .offset(x: left)
+                }
             }
-        }
-        .onChange(of: isVisible) { _, visible in
-            if !visible { addressFocused = false; findFocused = false }
         }
     }
 
@@ -170,31 +139,52 @@ struct ProjectBrowserView: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 3) {
-                        ForEach(browser.pages) { page in tab(page).id(page.id) }
+                        ForEach(browser.tabStrip, id: \.self) { id in
+                            if let page = browser.pages.first(where: { $0.id == id }) {
+                                if let pair = browser.splitTabs, pair.first == id,
+                                   let other = browser.pages.first(where: { $0.id == pair.second }) {
+                                    HStack(spacing: 0) {
+                                        tab(page, paired: true)
+                                        Divider().frame(height: 16)
+                                        tab(other, paired: true)
+                                    }
+                                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline) }
+                                } else { tab(page, paired: false) }
+                            }
+                        }
                     }
                     .padding(.leading, 8).padding(.top, 7)
                 }
                 .scrollIndicators(.hidden)
-                .onChange(of: browser.selectedPageID) { _, id in
+                .onChange(of: browser.visibleSplit?.first ?? browser.selectedPageID, initial: true) { _, id in
                     if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
                 }
             }
-            iconButton("plus", label: "New browser tab (⌘T)") { browser.newTab() }
+            if browser.visibleSplit != nil {
+                ExitSplitButton(action: browser.exitSplit)
+                    .background(SpaceContentMarker(name: "browser-exit-split"))
+            }
+            browserIconButton("plus", label: "New browser tab (⌘T)") { browser.newTab() }
                 .padding(.trailing, 8)
         }
         .frame(height: 41).background(Theme.chrome)
     }
 
-    private func tab(_ page: BrowserPage) -> some View {
+    private func tab(_ page: BrowserPage, paired: Bool) -> some View {
         let selected = page.id == browser.selectedPageID
+        let select = {
+            browser.selectedPageID = page.id
+            if paired { browser.focusSelectedPage() }
+        }
         return HStack(spacing: 7) {
-            Button { browser.selectedPageID = page.id } label: {
+            Button(action: select) {
                 HStack(spacing: 7) {
                     if page.isLoading {
                         ProgressView().controlSize(.mini).frame(width: 14, height: 14)
                     } else if let favicon = page.favicon {
                         Image(nsImage: favicon).resizable().scaledToFit().frame(width: 14, height: 14)
-                    } else { siteIcon(page.url).frame(width: 14, height: 14) }
+                    } else { browserSiteIcon(page.url).frame(width: 14, height: 14) }
                     Text(page.title).font(.system(size: 11.5, weight: selected ? .medium : .regular))
                         .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
                     if let agent = browser.agentTabs[page.id] {
@@ -207,7 +197,7 @@ struct ProjectBrowserView: View {
             }
             .buttonStyle(.plain)
             .overlay(BrowserTabInteraction(pageID: page.id, title: page.title,
-                select: { browser.selectedPageID = page.id }, close: { browser.close(page) }, move: { id, after in
+                select: select, close: { browser.close(page) }, move: { id, after in
                     guard browser.pages.contains(where: { $0.id == id }) else { return false }
                     browser.moveTab(id, before: page.id, after: after)
                     return true
@@ -219,7 +209,7 @@ struct ProjectBrowserView: View {
             }
             .buttonStyle(.plain).accessibilityLabel("Close browser tab \(page.title)")
         }
-        .padding(.horizontal, 10).frame(width: 190, height: 33)
+        .padding(.horizontal, 10).frame(width: paired ? 138 : 190, height: 33)
         .background(selected ? Theme.canvas : hoveredTab == page.id ? Theme.surface : .clear,
                     in: UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8))
         .overlay(alignment: .bottom) { if selected { Color.accentColor.opacity(0.8).frame(height: 2) } }
@@ -229,6 +219,11 @@ struct ProjectBrowserView: View {
             Button("New Tab") { browser.newTab() }
             Button("Duplicate Tab") { browser.newPage(url: page.url) }
             Button("Reload Tab") { page.reload() }.disabled(page.url == nil)
+            if paired {
+                Button("Exit Split", action: browser.exitSplit)
+            } else if !selected {
+                Button("Open in Split View", systemImage: "rectangle.split.2x1") { browser.openSplit(with: page) }
+            }
             Divider()
             Button("Close Tab") { browser.close(page) }
             Button("Close Other Tabs") {
@@ -238,32 +233,186 @@ struct ProjectBrowserView: View {
         }
     }
 
+    private var footer: some View {
+        ViewThatFits(in: .horizontal) {
+            footerContents(compact: false)
+            footerContents(compact: true)
+        }
+        .font(.system(size: 10.5)).foregroundStyle(.secondary)
+        .padding(.horizontal, 12).padding(.vertical, 6).background(Theme.chrome)
+    }
+
+    private func footerContents(compact: Bool) -> some View {
+        HStack(spacing: 12) {
+            WorkspaceSelect(title: "Viewport", selection: $browser.viewport, options: ["Desktop", "Tablet", "Mobile"],
+                            label: { ["Tablet": "Tablet · 768", "Mobile": "Mobile · 390"][$0] ?? $0 }, symbol: "macwindow", height: 28)
+                .frame(width: 150)
+            Button { chooseAgentAccess() } label: {
+                if compact { Image(systemName: browser.agentAccessEnabled ? "lock.open.fill" : "lock.fill").frame(width: 24, height: 28) }
+                else { Label(browser.agentAccessEnabled ? "Agent access on" : "Agent access off", systemImage: browser.agentAccessEnabled ? "lock.open.fill" : "lock.fill").fixedSize() }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(browser.agentAccessEnabled ? Theme.action : Theme.ink)
+            .accessibilityLabel("Agent access")
+            .accessibilityValue(browser.agentAccessEnabled ? "On" : "Off")
+            .help(browser.agentAccessEnabled ? "Agent access is on for all tabs in this project. Click to turn it off." : "Agent access is off for all tabs in this project. Click to turn it on.")
+            Spacer(minLength: 0)
+            if let page = browser.selectedPage, page.zoom != 1 {
+                Button("\(Int(page.zoom * 100))%") { page.zoom = 1 }.buttonStyle(.plain).help("Reset page zoom")
+            }
+            Button { Task { await browser.annotate() } } label: { Image(systemName: "bubble.left") }
+                .buttonStyle(.plain).disabled(browser.selectedPage?.url == nil).help("Comment on an element")
+            Button { attachScreenshot() } label: { Image(systemName: "camera") }
+                .buttonStyle(.plain).disabled(browser.selectedPage?.url == nil || browser.isCapturing).help("Attach screenshot to chat")
+            Button {
+                guard let url = browser.selectedPage?.url else { return }
+                if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                else { NSWorkspace.shared.open(url) }
+            } label: { Image(systemName: "arrow.up.right.square") }
+                .buttonStyle(.plain).disabled(browser.selectedPage?.url == nil).help("Open in your default browser")
+        }
+    }
+}
+
+private struct BrowserPagePane: View {
+    @Environment(AppModel.self) private var model
+    @Bindable var browser: BrowserWorkspace
+    let project: Project
+    let page: BrowserPage
+    let isVisible: Bool
+    let width: CGFloat
+    let detectedPreview: PreviewConfiguration?
+    let chooseAgentAccess: () -> Void
+    let attachScreenshot: () -> Void
+    private var selected: Bool { browser.selectedPageID == page.id }
+    @State private var showsDownloads = false
+    @State private var address = ""
+    @State private var suggestionIndex: Int?
+    @State private var showsSiteInfo = false
+    @State private var showsFind = false
+    @FocusState private var addressFocused: Bool
+    @FocusState private var findFocused: Bool
+
+    private var suggestions: [BrowserLocation] { browser.library.suggestions(for: address, limit: 5) }
+    private var canRecoverPreview: Bool {
+        PreviewRecovery.matches(page.url, configuration: project.previewConfiguration ?? detectedPreview,
+            runningAddress: model.projectRuntimeTools[project.id]?.preview?.address)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if isVisible {
+                navigation.zIndex(10)
+                status
+            }
+            pageContent
+        }
+        .background(Theme.canvas)
+        .onAppear { syncAddress() }
+        .onChange(of: page.url) { _, _ in
+            if !addressFocused { syncAddress() }
+        }
+        .onChange(of: address) { _, _ in suggestionIndex = nil }
+        .onChange(of: browser.addressFocusRequest, initial: true) { _, id in
+            guard id == page.id, selected, isVisible else { return }
+            browser.addressFocusRequest = nil
+            focusAddress()
+        }
+        .onChange(of: browser.findRequest) { _, _ in if selected { focusFind() } }
+        .onChange(of: addressFocused) { _, focused in
+            if focused {
+                activate()
+                DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+            } else { syncAddress() }
+        }
+        .onChange(of: selected && isVisible) { _, active in
+            if !active { addressFocused = false; findFocused = false }
+        }
+    }
+
+    private func activate() {
+        if !selected { browser.selectedPageID = page.id }
+    }
+
+    @ViewBuilder private var status: some View {
+        if let agent = browser.agentTabs[page.id] {
+            HStack(spacing: 8) {
+                Label(agent.paused ? "You control this tab" : "Agent-controlled tab",
+                      systemImage: agent.paused ? "hand.raised" : "cursorarrow.motionlines")
+                if let action = agent.action, !agent.paused {
+                    Text(action.dropFirst("browser_".count).replacingOccurrences(of: "_", with: " ").capitalized)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(agent.paused ? "Return to agent" : "Take over") {
+                    browser.setAgentPaused(!agent.paused, pageID: page.id)
+                }
+            }
+            .font(.caption).padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Theme.panel)
+        }
+        GeometryReader { geometry in
+            Rectangle().fill(Color.accentColor)
+                .frame(width: geometry.size.width * (page.isLoading ? max(0.03, page.progress) : 0))
+                .animation(.easeOut(duration: 0.2), value: page.progress)
+        }
+        .frame(height: 2).background(Theme.hairline)
+        if selected, let error = browser.errorMessage {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.attention)
+                Text(error).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button { browser.errorMessage = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).accessibilityLabel("Dismiss browser error")
+            }
+            .padding(12).background(Theme.attention.opacity(0.08))
+        }
+        if page.isRecording {
+            Label("Recording QA journey", systemImage: "record.circle.fill")
+                .foregroundStyle(Theme.attention).padding(6)
+        }
+        if selected, showsFind { findBar }
+        if selected, browser.annotation != nil { annotationForm }
+        if page.isAnnotating {
+            HStack {
+                Label("Click an element in the page to leave feedback.", systemImage: "cursorarrow")
+                Spacer()
+                Button("Cancel") { Task { await browser.annotate() } }
+            }
+            .font(.system(size: 12)).padding(10).background(Color.accentColor.opacity(0.08))
+        }
+    }
+
     private var navigation: some View {
         HStack(spacing: 4) {
-            iconButton("chevron.left", label: "Back (⌘[)") { browser.selectedPage?.webView.goBack() }
-                .disabled(browser.selectedPage?.canGoBack != true)
+            browserIconButton("chevron.left", label: "Back (⌘[)") { page.webView.goBack() }
+                .disabled(!page.canGoBack)
                 .contextMenu { historyMenu(backwards: true) }
-            iconButton("chevron.right", label: "Forward (⌘])") { browser.selectedPage?.webView.goForward() }
-                .disabled(browser.selectedPage?.canGoForward != true)
-                .contextMenu { historyMenu(backwards: false) }
-            iconButton(browser.selectedPage?.isLoading == true ? "xmark" : "arrow.clockwise",
-                       label: browser.selectedPage?.isLoading == true ? "Stop loading (Esc)" : "Reload page (⌘R)") {
-                if browser.selectedPage?.isLoading == true { browser.selectedPage?.webView.stopLoading() }
-                else { browser.selectedPage?.reload() }
-            }.disabled(browser.selectedPage?.url == nil)
+            if width >= 300 {
+                browserIconButton("chevron.right", label: "Forward (⌘])") { page.webView.goForward() }
+                    .disabled(!page.canGoForward)
+                    .contextMenu { historyMenu(backwards: false) }
+            }
+            browserIconButton(page.isLoading ? "xmark" : "arrow.clockwise",
+                       label: page.isLoading ? "Stop loading (Esc)" : "Reload page (⌘R)") {
+                if page.isLoading { page.webView.stopLoading() }
+                else { page.reload() }
+            }.disabled(page.url == nil)
             if browser.pages.count <= 1 {
-                iconButton("plus", label: "New browser tab (⌘T)") { browser.newTab() }
+                browserIconButton("plus", label: "New browser tab (⌘T)") { browser.newTab() }
             }
             addressBar.padding(.horizontal, 5).layoutPriority(1)
-            iconButton("clock", label: "History and bookmarks") { browser.showLibrary("History") }
-            iconButton("arrow.down.circle", label: "Downloads") { browser.showsDownloads.toggle() }
-                .overlay(alignment: .topTrailing) {
-                    if browser.downloads.contains(where: { $0.isRunning }) {
-                        Circle().fill(Color.accentColor).frame(width: 5, height: 5).allowsHitTesting(false)
+            if width >= 460 {
+                browserIconButton("clock", label: "History and bookmarks") { browser.showLibrary("History") }
+                browserIconButton("arrow.down.circle", label: "Downloads") { showsDownloads.toggle() }
+                    .overlay(alignment: .topTrailing) {
+                        if browser.downloads.contains(where: { $0.isRunning }) {
+                            Circle().fill(Color.accentColor).frame(width: 5, height: 5).allowsHitTesting(false)
+                        }
                     }
-                }
-                .popover(isPresented: $browser.showsDownloads, arrowEdge: .bottom) { downloadsPanel }
+            }
             browserMenu
+                .popover(isPresented: $showsDownloads, arrowEdge: .bottom) { downloadsPanel }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Theme.canvas)
@@ -278,7 +427,7 @@ struct ProjectBrowserView: View {
             .buttonStyle(.plain).help("Page information").accessibilityLabel("Page information")
             .popover(isPresented: $showsSiteInfo) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(browser.selectedPage?.url?.host ?? "Project browser").font(.headline)
+                    Text(page.url?.host ?? "Project browser").font(.headline)
                     Text(siteDescription).font(.system(size: 12)).foregroundStyle(.secondary)
                     Text("Cookies and sign-ins are saved separately for this project.")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -302,8 +451,8 @@ struct ProjectBrowserView: View {
                 }
                 .onKeyPress(.escape) { addressFocused = false; syncAddress(); return .handled }
                 .accessibilityLabel("Browser address")
-            if let url = browser.selectedPage?.url {
-                iconButton(browser.library.isBookmarked(url) ? "star.fill" : "star", label: "Bookmark this page (⌘D)") {
+            if let url = page.url, width >= 350 {
+                browserIconButton(browser.library.isBookmarked(url) ? "star.fill" : "star", label: "Bookmark this page (⌘D)") {
                     browser.toggleBookmark()
                 }
                 .foregroundStyle(browser.library.isBookmarked(url) ? Color.accentColor : .secondary)
@@ -329,18 +478,26 @@ struct ProjectBrowserView: View {
 
     private var browserMenu: some View {
         Menu {
+            if width < 460 {
+                Button("History and Bookmarks") { browser.showLibrary("History") }
+                Button("Downloads") { showsDownloads = true }
+                if width < 300 {
+                    Button("Forward") { page.webView.goForward() }.disabled(!page.canGoForward)
+                }
+                Divider()
+            }
             Button("New Tab", action: browser.newTab)
             Button("Reopen Closed Tab", action: browser.reopenClosedTab).disabled(browser.closedTabs.isEmpty)
             Button("Open HTML File…", action: chooseFile)
             Divider()
-            Button("Find in Page…", action: focusFind).disabled(browser.selectedPage?.url == nil)
-            Menu("Page Zoom · \(Int((browser.selectedPage?.zoom ?? 1) * 100))%") {
-                Button("Zoom In") { browser.selectedPage?.changeZoom(0.1) }
-                Button("Zoom Out") { browser.selectedPage?.changeZoom(-0.1) }
-                Button("Actual Size") { browser.selectedPage?.zoom = 1 }
+            Button("Find in Page…", action: focusFind).disabled(page.url == nil)
+            Menu("Page Zoom · \(Int(page.zoom * 100))%") {
+                Button("Zoom In") { page.changeZoom(0.1) }
+                Button("Zoom Out") { page.changeZoom(-0.1) }
+                Button("Actual Size") { page.zoom = 1 }
             }
             Menu("Bookmarks") {
-                Button("Bookmark This Page", action: browser.toggleBookmark).disabled(browser.selectedPage?.url == nil)
+                Button("Bookmark This Page", action: browser.toggleBookmark).disabled(page.url == nil)
                 Button("Manage Bookmarks…") { browser.showLibrary("Bookmarks") }
                 Divider()
                 ForEach(browser.library.bookmarks) { location in
@@ -350,9 +507,9 @@ struct ProjectBrowserView: View {
             }
             Divider()
             Button("Website Data…") { browser.showLibrary("Website Data") }
-            Button("Comment on an Element") { Task { await browser.annotate() } }.disabled(browser.selectedPage?.url == nil)
+            Button("Comment on an Element") { Task { await browser.annotate() } }.disabled(page.url == nil)
             Button("Attach Screenshot to Chat") { attachScreenshot() }
-                .disabled(browser.selectedPage?.url == nil || browser.isCapturing)
+                .disabled(page.url == nil || browser.isCapturing)
             Menu("Agent Access") {
                 Button(browser.agentAccessEnabled ? "Turn off sharing" : "Allow browser sharing…") { chooseAgentAccess() }
                 Text("Applies to every tab in this project and is saved between app restarts.")
@@ -367,27 +524,22 @@ struct ProjectBrowserView: View {
             let width = min(geometry.size.width, browser.viewport == "Mobile" ? 390 : browser.viewport == "Tablet" ? 768 : geometry.size.width)
             ZStack {
                 Theme.surface
-                ForEach(browser.pages) { page in
-                    BrowserWebView(page: page, isActive: isVisible && page.id == browser.selectedPageID)
-                        .frame(width: width, height: geometry.size.height).clipped()
-                        .opacity(page.id == browser.selectedPageID ? 1 : 0)
-                        .allowsHitTesting(page.id == browser.selectedPageID)
-                        .accessibilityHidden(page.id != browser.selectedPageID)
-                }
-                if browser.selectedPage?.url == nil { startPage }
-                else if let error = browser.selectedPage?.navigationError {
+                BrowserWebView(page: page, isActive: isVisible)
+                    .frame(width: width, height: geometry.size.height).clipped()
+                if isVisible && page.url == nil { startPage }
+                else if isVisible, let error = page.navigationError {
                     VStack(spacing: 14) {
                         Image(systemName: "wifi.exclamationmark").font(.system(size: 30)).foregroundStyle(.secondary)
                         Text("Couldn't load this page").font(.system(size: 20, weight: .semibold))
-                        Text(browser.selectedPage?.url?.absoluteString ?? "").font(.system(size: 12)).textSelection(.enabled)
+                        Text(page.url?.absoluteString ?? "").font(.system(size: 12)).textSelection(.enabled)
                         Text(error).font(.system(size: 12)).foregroundStyle(.secondary)
                         if canRecoverPreview {
                             previewRecovery
-                        } else if browser.selectedPage?.url.map(BrowserAddress.isLocal) == true {
+                        } else if page.url.map(BrowserAddress.isLocal) == true {
                             Text("Make sure your development server is running.").font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         if !canRecoverPreview {
-                            Button("Try Again") { browser.selectedPage?.reload() }.buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true))
+                            Button("Try Again") { page.reload() }.buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true))
                         }
                     }
                     .multilineTextAlignment(.center).padding(30)
@@ -410,14 +562,14 @@ struct ProjectBrowserView: View {
             }
             HStack(spacing: 12) {
                 Button(preview?.state == .failed ? "Retry Preview" : "Start Preview") {
-                    guard let page = browser.selectedPage else { return }
+                    activate()
                     model.runPreview(for: project, recovering: page)
                 }
                 .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).disabled(preview?.isActive == true)
                 #if DEBUG
                     .background(DebugViewMarker(name: "browser-start-project-preview"))
                 #endif
-                Button("Reload Page") { browser.selectedPage?.reload() }
+                Button("Reload Page") { page.reload() }
                     .disabled(preview?.state == .starting)
             }
             Button("Preview Settings & Logs…") { model.openPreviewSettings(for: project) }.buttonStyle(.link)
@@ -512,16 +664,16 @@ struct ProjectBrowserView: View {
     private var findBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Find in page", text: Binding(get: { browser.selectedPage?.findText ?? "" }, set: {
-                browser.selectedPage?.findText = $0; browser.selectedPage?.find()
+            TextField("Find in page", text: Binding(get: { page.findText }, set: {
+                page.findText = $0; page.find()
             }))
-            .textFieldStyle(.plain).focused($findFocused).onSubmit { browser.selectedPage?.find() }
+            .textFieldStyle(.plain).focused($findFocused).onSubmit { page.find() }
             .task { findFocused = true }
             .accessibilityLabel("Find in page")
-            if browser.selectedPage?.findFound == false { Text("No matches").foregroundStyle(.secondary) }
-            iconButton("chevron.up", label: "Previous match") { browser.selectedPage?.find(backwards: true) }
-            iconButton("chevron.down", label: "Next match") { browser.selectedPage?.find() }
-            iconButton("xmark", label: "Close find") { closeFind() }
+            if page.findFound == false { Text("No matches").foregroundStyle(.secondary) }
+            browserIconButton("chevron.up", label: "Previous match") { page.find(backwards: true) }
+            browserIconButton("chevron.down", label: "Next match") { page.find() }
+            browserIconButton("xmark", label: "Close find") { closeFind() }
         }
         .font(.system(size: 12)).padding(.horizontal, 14).padding(.vertical, 5).background(Theme.panel)
         .onKeyPress(.escape) { closeFind(); return .handled }
@@ -546,57 +698,17 @@ struct ProjectBrowserView: View {
         }.padding(12).background(Color.accentColor.opacity(0.07))
     }
 
-    private var footer: some View {
-        ViewThatFits(in: .horizontal) {
-            footerContents(compact: false)
-            footerContents(compact: true)
-        }
-        .font(.system(size: 10.5)).foregroundStyle(.secondary)
-        .padding(.horizontal, 12).padding(.vertical, 6).background(Theme.chrome)
-    }
-
-    private func footerContents(compact: Bool) -> some View {
-        HStack(spacing: 12) {
-            WorkspaceSelect(title: "Viewport", selection: $browser.viewport, options: ["Desktop", "Tablet", "Mobile"],
-                            label: { ["Tablet": "Tablet · 768", "Mobile": "Mobile · 390"][$0] ?? $0 }, symbol: "macwindow", height: 28)
-                .frame(width: 150)
-            Button { chooseAgentAccess() } label: {
-                if compact { Image(systemName: browser.agentAccessEnabled ? "lock.open.fill" : "lock.fill").frame(width: 24, height: 28) }
-                else { Label(browser.agentAccessEnabled ? "Agent access on" : "Agent access off", systemImage: browser.agentAccessEnabled ? "lock.open.fill" : "lock.fill").fixedSize() }
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(browser.agentAccessEnabled ? Theme.action : Theme.ink)
-            .accessibilityLabel("Agent access")
-            .accessibilityValue(browser.agentAccessEnabled ? "On" : "Off")
-            .help(browser.agentAccessEnabled ? "Agent access is on for all tabs in this project. Click to turn it off." : "Agent access is off for all tabs in this project. Click to turn it on.")
-            Spacer(minLength: 0)
-            if let page = browser.selectedPage, page.zoom != 1 {
-                Button("\(Int(page.zoom * 100))%") { page.zoom = 1 }.buttonStyle(.plain).help("Reset page zoom")
-            }
-            Button { Task { await browser.annotate() } } label: { Image(systemName: "bubble.left") }
-                .buttonStyle(.plain).disabled(browser.selectedPage?.url == nil).help("Comment on an element")
-            Button { attachScreenshot() } label: { Image(systemName: "camera") }
-                .buttonStyle(.plain).disabled(browser.selectedPage?.url == nil || browser.isCapturing).help("Attach screenshot to chat")
-            Button {
-                guard let url = browser.selectedPage?.url else { return }
-                if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                else { NSWorkspace.shared.open(url) }
-            } label: { Image(systemName: "arrow.up.right.square") }
-                .buttonStyle(.plain).disabled(browser.selectedPage?.url == nil).help("Open in your default browser")
-        }
-    }
-
     private func historyMenu(backwards: Bool) -> some View {
-        let list = browser.selectedPage?.webView.backForwardList
-        let items = backwards ? Array((list?.backList ?? []).reversed()) : list?.forwardList ?? []
+        let list = page.webView.backForwardList
+        let items = backwards ? Array(list.backList.reversed()) : list.forwardList
         return ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-            Button(item.title ?? item.url.absoluteString) { browser.selectedPage?.webView.go(to: item) }
+            Button(item.title ?? item.url.absoluteString) { page.webView.go(to: item) }
         }
     }
 
     private func locationRow(_ location: BrowserLocation) -> some View {
         HStack(spacing: 10) {
-            siteIcon(location.url).frame(width: 24, height: 24).background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
+            browserSiteIcon(location.url).frame(width: 24, height: 24).background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 3) {
                 Text(location.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 Text(location.url.absoluteString).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
@@ -606,33 +718,21 @@ struct ProjectBrowserView: View {
         }.contentShape(Rectangle())
     }
 
-    private func siteIcon(_ url: URL?) -> some View {
-        Group {
-            if let host = url?.host, let first = host.replacingOccurrences(of: "www.", with: "").first {
-                Text(String(first).uppercased()).font(.system(size: 11, weight: .semibold, design: .rounded))
-            } else { Image(systemName: url?.isFileURL == true ? "doc.text" : "globe").font(.system(size: 12)) }
-        }.foregroundStyle(.secondary)
-    }
-
-    private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 12)).frame(width: 27, height: 28).contentShape(Rectangle()) }
-            .buttonStyle(.plain).help(label).accessibilityLabel(label)
-    }
-
     private var securitySymbol: String {
-        guard let url = browser.selectedPage?.url else { return "magnifyingglass" }
+        guard let url = page.url else { return "magnifyingglass" }
         if url.isFileURL { return "doc.text" }
         return url.scheme == "https" ? "lock" : "info.circle"
     }
 
     private var siteDescription: String {
-        guard let url = browser.selectedPage?.url else { return "Search with DuckDuckGo or enter a website address." }
+        guard let url = page.url else { return "Search with DuckDuckGo or enter a website address." }
         if url.isFileURL { return "A local file inside this project." }
         return url.scheme == "https" ? "The connection to this site is encrypted with HTTPS." : "This page uses HTTP. The connection is not encrypted."
     }
 
-    private func syncAddress() { address = browser.selectedPage?.url?.absoluteString ?? "" }
+    private func syncAddress() { address = page.url?.absoluteString ?? "" }
     private func focusFind() {
+        activate()
         addressFocused = false
         showsFind = true
         DispatchQueue.main.async { findFocused = true }
@@ -647,14 +747,15 @@ struct ProjectBrowserView: View {
     }
     private func closeFind() {
         showsFind = false; findFocused = false
-        browser.selectedPage?.findText = ""; browser.selectedPage?.find()
-        if let view = browser.selectedPage?.webView { view.window?.makeFirstResponder(view) }
+        page.findText = ""; page.find()
+        page.webView.window?.makeFirstResponder(page.webView)
     }
     private func open(_ text: String) {
         addressFocused = false
+        activate()
         browser.navigate(text)
         syncAddress()
-        if let view = browser.selectedPage?.webView { view.window?.makeFirstResponder(view) }
+        page.webView.window?.makeFirstResponder(page.webView)
     }
     private func chooseFile() {
         let panel = NSOpenPanel()
@@ -665,11 +766,26 @@ struct ProjectBrowserView: View {
     }
 }
 
+@MainActor private func browserSiteIcon(_ url: URL?) -> some View {
+    Group {
+        if let host = url?.host, let first = host.replacingOccurrences(of: "www.", with: "").first {
+            Text(String(first).uppercased()).font(.system(size: 11, weight: .semibold, design: .rounded))
+        } else { Image(systemName: url?.isFileURL == true ? "doc.text" : "globe").font(.system(size: 12)) }
+    }.foregroundStyle(.secondary)
+}
+
+@MainActor private func browserIconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Image(systemName: symbol).font(.system(size: 12)).frame(width: 27, height: 28).contentShape(Rectangle()) }
+        .buttonStyle(.plain).help(label).accessibilityLabel(label)
+}
+
 private struct BrowserWebView: NSViewRepresentable {
     let page: BrowserPage
     let isActive: Bool
     func makeNSView(context: Context) -> WKWebView { page.webView }
-    func updateNSView(_ view: WKWebView, context: Context) { view.isHidden = !isActive }
+    func updateNSView(_ view: WKWebView, context: Context) {
+        if view.isHidden == isActive { view.isHidden = !isActive }
+    }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: WKWebView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 1000, height: proposal.height ?? 700)
     }

@@ -106,8 +106,8 @@ handled updates. Resolved issues clear automatically; new failures return. Open 
 
 Use **All tools** or **+** to browse Plan, Design, Build, Verify and Operate. Pin frequently used
 tools to the sidebar in this Space. **Chat** stays at the left of the tab row. Closing a tab keeps its unsaved files and running tasks.
-Keyboard shortcuts open views directly. Drag a tab to a workspace edge to arrange a split,
-or use the tab's directional **Split** context-menu actions.
+Keyboard shortcuts open views directly. Right-click another tab and choose **Open in Split View**
+to put it beside the current tab. **Exit Split** keeps both tabs open. You can also drag a tab to a workspace edge.
 
 ### From a conversation to working code
 

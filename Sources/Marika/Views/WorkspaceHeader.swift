@@ -22,6 +22,10 @@ struct WorkspaceHeader: View {
                         .accessibilityLabel(model.showsProjectSidebar ? "Hide projects" : "Show projects")
                         .help(model.showsProjectSidebar ? "Hide projects" : "Show projects")
                     navigation
+                    if layout.secondary != nil {
+                        ExitSplitButton(compact: geometry.size.width < 580) { model.setSplit(nil) }
+                            .background(SpaceContentMarker(name: "workspace-exit-split"))
+                    }
                     newViewMenu(showsTitle: geometry.size.width >= 630)
                     WorkspacePresetMenu(project: project)
                     Menu {
@@ -36,7 +40,7 @@ struct WorkspaceHeader: View {
                                 let saved = model.layout(for: project.id)
                                 model.setSplit(saved.secondary, stacked: !saved.stacked)
                             }
-                            Button("Close Split") { model.setSplit(nil) }
+                            Button("Exit Split") { model.setSplit(nil) }
                         }
                         Divider()
                         Button("Changes…") { model.switchPanel(.changes) }
@@ -66,7 +70,7 @@ struct WorkspaceHeader: View {
                     if geometry.size.width >= 460 {
                         PreviewStatusButton(project: project)
                     }
-                    if selection == .conversation, geometry.size.width >= 540 {
+                    if selection == .conversation, layout.secondary == nil, geometry.size.width >= 540 {
                         Button { model.showsInspector.toggle() } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "sidebar.right")
@@ -110,7 +114,8 @@ struct WorkspaceHeader: View {
         Button("Attach Repository…") { model.attachRepository(to: project) }
     }
 
-    private var openTabs: [ProjectPanel] { model.layout(for: project.id).openTabs }
+    private var layout: ProjectLayout { model.layout(for: project.id) }
+    private var openTabs: [ProjectPanel] { layout.openTabs }
 
     private var changeRevision: String {
         let session = model.selectedSessionID.flatMap { model.controllers[$0] }
@@ -130,18 +135,26 @@ struct WorkspaceHeader: View {
     }
 
     private var navigation: some View {
-        ViewThatFits(in: .horizontal) {
+        let tabs = layout.tabStrip
+        let pinned = tabs.first ?? .conversation
+        let remaining = tabs.filter { $0 != selection && $0 != pinned }
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
-                ForEach(openTabs, id: \.self) { tab in tabButton(tab) }
+                ForEach(tabs, id: \.self) { tab in tabItem(tab) }
             }.fixedSize(horizontal: true, vertical: false)
             HStack(spacing: 4) {
-                tabButton(.conversation)
-                if selection != .conversation { tabButton(selection) }
-                let remaining = openTabs.filter { $0 != .conversation && $0 != selection }
+                tabItem(pinned, compact: true)
+                if selection != pinned { tabItem(selection, compact: true) }
                 if !remaining.isEmpty {
                     Menu {
                         ForEach(remaining, id: \.self) { tab in
-                            Button { select(tab) } label: { Label(tab.title, systemImage: tab.symbol) }
+                            let title = layout.splitTabs?.other(than: tab).map { tab.title + " + " + $0.title } ?? tab.title
+                            Button { select(tab) } label: { Label(title, systemImage: tab.symbol) }
+                        }
+                        Menu("Open in Split View") {
+                            ForEach(remaining, id: \.self) { tab in
+                                Button(tab.title) { model.openProjectSplit(with: tab) }
+                            }
                         }
                     } label: {
                         Image(systemName: "square.stack").overlay(alignment: .topTrailing) {
@@ -154,19 +167,35 @@ struct WorkspaceHeader: View {
         .background(SpaceContentMarker(name: "workspace-tabs"))
     }
 
-    private func tabButton(_ tab: AppModel.ProjectTab) -> some View {
-        let selected = selection == tab
+    @ViewBuilder private func tabItem(_ tab: ProjectPanel, compact: Bool = false) -> some View {
+        if let pair = layout.splitTabs, pair.first == tab {
+            HStack(spacing: 0) {
+                tabButton(pair.first, iconOnly: compact)
+                Divider().frame(height: 17)
+                tabButton(pair.second, iconOnly: compact)
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(selection == tab ? Theme.action.opacity(0.45) : Theme.hairline) }
+        } else {
+            tabButton(tab)
+        }
+    }
+
+    private func tabButton(_ tab: AppModel.ProjectTab, iconOnly: Bool = false) -> some View {
+        let paired = layout.splitTabs?.contains(tab) == true
+        let focused = model.focusedPanels[project.id]
+        let selected = layout.secondary != nil && focused == layout.secondary ? tab == focused : selection == tab
         let drag = WorkspaceTabDrag(projectID: project.id, panel: tab)
         let interaction = WorkspaceTabInteraction(drop: tabDrop, canSplit: openTabs.count > 1, select: { select(tab) }) { edge in
             model.splitProjectTab(drag, at: edge)
         }
         let shortcut = tab.hasShortcut ? " (\(tab.shortcutLabel))" : ""
-        let help = "\(tab.title)\(shortcut). Middle-click to open; drag to a workspace edge to split."
+        let help = "\(tab.title)\(shortcut). Right-click for split options or drag to a workspace edge."
         let button = HStack(spacing: 4) {
             Button { select(tab) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: tab.symbol).font(.system(size: 12, weight: .medium))
-                    Text(tab.title).font(.system(size: 12.5, weight: selected ? .semibold : .medium)).lineLimit(1)
+                    if !iconOnly { Text(tab.title).font(.system(size: 12.5, weight: selected ? .semibold : .medium)).lineLimit(1) }
                     if tab == .agents, activeAgents > 0 {
                         Text(String(activeAgents)).font(.system(size: 9, weight: .semibold)).monospacedDigit()
                             .padding(.horizontal, 4).padding(.vertical, 1).background(Theme.selection, in: Capsule())
@@ -201,12 +230,18 @@ struct WorkspaceHeader: View {
         .overlay(alignment: .bottom) { if selected { Capsule().fill(Theme.action).frame(height: 2) } }
         .onHover { hovered = $0 ? tab : nil }
         .contextMenu {
-            ForEach(ProjectSplitEdge.allCases, id: \.self) { edge in
-                Button("Split \(tab.title) \(edge.rawValue)") {
-                    model.splitProjectTab(WorkspaceTabDrag(projectID: project.id, panel: tab), at: edge)
-                }
-                .disabled(openTabs.allSatisfy { $0 == tab })
+            if paired {
+                Button("Exit Split") { model.setSplit(nil) }
+            } else if tab != selection {
+                Button("Open in Split View", systemImage: "rectangle.split.2x1") { model.openProjectSplit(with: tab) }
             }
+            Menu("Split Position") {
+                ForEach(ProjectSplitEdge.allCases, id: \.self) { edge in
+                    Button("Split \(tab.title) \(edge.rawValue)") {
+                        model.splitProjectTab(drag, at: edge)
+                    }
+                }
+            }.disabled(openTabs.count < 2)
             Divider()
             Button("Close Tab") { model.closeProjectTab(tab) }.disabled(tab == .conversation)
             Button("Close Other Tabs") { model.closeOtherProjectTabs(keeping: tab) }.disabled(openTabs.count < 2)
@@ -221,6 +256,25 @@ struct WorkspaceHeader: View {
         #else
             return button
         #endif
+    }
+}
+
+struct ExitSplitButton: View {
+    var compact = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "rectangle.split.2x1.slash")
+                if !compact { Text("Exit Split") }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 8).frame(height: 28)
+            .foregroundStyle(Theme.action)
+            .background(Theme.selection, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain).fixedSize()
+        .accessibilityLabel("Exit Split").help("Exit Split and keep both tabs open")
     }
 }
 

@@ -154,6 +154,7 @@ try:
         step('browserCheck', tabs=1), shortcut('t', shift=True), step('browserWait'),
         step('browserCheck', tabs=2, title='Second Page'), step('browserMoveTab'),
         shortcut('[', shift=True), step('browserCheck', title='Browser Test'),
+        step('browserSplitTest', path=str(root / 'browser-split.png')),
         step('wait', seconds=.4), step('shot', path=str(root / 'browser-dark.png')),
         step('appearance', dark=False), step('size', width=900, height=650), step('wait', seconds=.4),
         step('shot', path=str(root / 'browser-light-compact.png')), step('wait', seconds=1), step('quit')

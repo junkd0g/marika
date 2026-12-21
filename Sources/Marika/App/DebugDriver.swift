@@ -652,6 +652,22 @@
             guard source.isBusy else { throw DriverError("Closing Agents interrupted its running agent") }
             try await run(["op": "shortcut", "key": "3", "exactMenu": true], model)
             try await testWorkspaceTabDrags(model, project: project, window: main)
+            model.openProjectSplit(with: .research)
+            try await pause(0.3)
+            guard model.layout(for: project.id).secondary == .research, model.commandPanel == .research else {
+                throw DriverError("Split command did not open Research beside Browser")
+            }
+            if let directory = step["directory"]?.string {
+                try snapshot(to: directory + "/project-pair.png", title: nil)
+            }
+            model.switchPanel(.conversation)
+            guard model.layout(for: project.id).secondary == nil else { throw DriverError("The pair followed an unrelated tab") }
+            model.switchPanel(.browser)
+            guard model.layout(for: project.id).secondary == .research else { throw DriverError("The tab pair was lost") }
+            try await pause(0.3)
+            try await run(["op": "clickMarker", "name": "workspace-exit-split"], model)
+            guard model.layout(for: project.id).splitTabs == nil, model.layout(for: project.id).openTabs.contains(.research),
+                  model.commandPanel == .browser else { throw DriverError("Exit Split closed or switched a tab") }
             model.setSplit(.code)
             try await pause(0.2)
             guard model.layout(for: project.id).openTabs.contains(.code) else { throw DriverError("Split tools must have a tab") }
@@ -741,6 +757,11 @@
             let visibleEdges = ProjectSplitEdge.allCases.filter { marker(in: root, named: "workspace-split-preview-" + $0.rawValue) != nil }
             try send(.leftMouseUp, at: end)
             try await pause(0.3)
+            if let preview {
+                for _ in 0..<20 where marker(in: root, named: "workspace-split-preview-" + preview.rawValue) != nil {
+                    try await pause(0.05)
+                }
+            }
             guard visibleEdges == (preview.map { [$0] } ?? []),
                   ProjectSplitEdge.allCases.allSatisfy({ marker(in: root, named: "workspace-split-preview-" + $0.rawValue) == nil }) else {
                 throw DriverError("The split preview did not follow or clear after the \(panel.title) drag. "

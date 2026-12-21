@@ -15,9 +15,27 @@ final class BrowserWorkspace {
 
     let root: URL
     private(set) var pages: [BrowserPage] = []
+    private(set) var splitTabs: SplitTabs<UUID>?
+    var splitFraction = 0.5
+    var visibleSplit: SplitTabs<UUID>? {
+        guard let selectedPageID, let splitTabs, splitTabs.contains(selectedPageID) else { return nil }
+        return splitTabs
+    }
+    var tabStrip: [UUID] {
+        let ids = pages.map(\.id)
+        return splitTabs?.grouped(ids) ?? ids
+    }
     private(set) var agentTabs: [UUID: AgentTab] = [:]
     private var selectedAgentTabs: [UUID: UUID] = [:]
     var selectedPageID: UUID? {
+        willSet {
+            // Resign before SwiftUI hides the old WebKit host during a tab switch.
+            guard let current = selectedPage, current.id != newValue,
+                  newValue.flatMap({ visibleSplit?.contains($0) }) != true,
+                  let window = current.webView.window, let responder = window.firstResponder as? NSView,
+                  responder.isDescendant(of: current.webView) else { return }
+            window.makeFirstResponder(nil)
+        }
         didSet {
             if oldValue != selectedPageID {
                 clearFeedback(pageID: oldValue)
@@ -34,13 +52,12 @@ final class BrowserWorkspace {
     var comment = ""
     var viewport = "Desktop" { didSet { onStateChange?() } }
     var library = BrowserLibrary() { didSet { onStateChange?() } }
-    var addressFocusRequest = UUID()
+    var addressFocusRequest: UUID?
     var findRequest = UUID()
     var showsHistory = false
     var librarySection = "History"
     private(set) var websiteRecords: [WKWebsiteDataRecord] = []
     private(set) var isClearingWebsiteData = false
-    var showsDownloads = false
     private(set) var downloads: [BrowserDownload] = []
     private(set) var closedTabs: [URL] = []
     private var accessRevision = 0
@@ -73,6 +90,29 @@ final class BrowserWorkspace {
 
     var selectedPage: BrowserPage? { pages.first { $0.id == selectedPageID } }
 
+    func openSplit(with page: BrowserPage) {
+        guard let selectedPage, selectedPage !== page, pages.contains(page),
+              visibleSplit?.contains(page.id) != true else { return }
+        splitFraction = 0.5
+        splitTabs = SplitTabs(selectedPage.id, page.id)
+        selectedPageID = page.id
+        focusSelectedPage()
+    }
+
+    func exitSplit() {
+        splitTabs = nil
+        focusSelectedPage()
+    }
+
+    func focusSelectedPage() {
+        guard let page = selectedPage else { return }
+        if page.url == nil { addressFocusRequest = page.id; return }
+        DispatchQueue.main.async { [weak self, weak page] in
+            guard let page, self?.selectedPage === page, !page.webView.isHidden else { return }
+            page.webView.window?.makeFirstResponder(page.webView)
+        }
+    }
+
     func restore(_ layout: ProjectLayout) {
         library = layout.browserLibrary
         agentAccessEnabled = layout.browserAgentAccessEnabled
@@ -100,6 +140,9 @@ final class BrowserWorkspace {
 
     func close(_ page: BrowserPage, remember: Bool = true) {
         guard let index = pages.firstIndex(where: { $0.id == page.id }) else { return }
+        let partner = splitTabs?.other(than: page.id)
+        if partner != nil { splitTabs = nil }
+        if addressFocusRequest == page.id { addressFocusRequest = nil }
         if remember, let url = page.url {
             closedTabs.append(url)
             closedTabs = Array(closedTabs.suffix(20))
@@ -108,7 +151,9 @@ final class BrowserWorkspace {
         agentTabs[page.id] = nil
         selectedAgentTabs = selectedAgentTabs.filter { $0.value != page.id }
         pages.remove(at: index)
-        if selectedPageID == page.id { selectedPageID = pages.isEmpty ? nil : pages[min(index, pages.count - 1)].id }
+        if selectedPageID == page.id {
+            selectedPageID = partner ?? (pages.isEmpty ? nil : pages[min(index, pages.count - 1)].id)
+        }
         if pages.isEmpty { newTab() }
         onStateChange?()
     }
@@ -140,8 +185,7 @@ final class BrowserWorkspace {
     }
 
     func newTab() {
-        newPage()
-        addressFocusRequest = UUID()
+        addressFocusRequest = newPage().id
     }
 
     func reopenClosedTab() {
@@ -150,16 +194,25 @@ final class BrowserWorkspace {
     }
 
     func selectAdjacentTab(_ offset: Int) {
-        guard let index = pages.firstIndex(where: { $0.id == selectedPageID }), !pages.isEmpty else { return }
-        selectedPageID = pages[(index + offset % pages.count + pages.count) % pages.count].id
+        let ids = tabStrip
+        guard ids.count > 1, let index = ids.firstIndex(where: { $0 == (visibleSplit?.first ?? selectedPageID) }) else { return }
+        selectedPageID = ids[(index + offset % ids.count + ids.count) % ids.count]
     }
 
     func moveTab(_ id: UUID, before targetID: UUID, after: Bool = false) {
-        guard id != targetID, let from = pages.firstIndex(where: { $0.id == id }),
+        func group(_ id: UUID) -> [UUID] {
+            if let splitTabs, splitTabs.contains(id) { return [splitTabs.first, splitTabs.second] }
+            return [id]
+        }
+        let moving = group(id), destination = group(targetID)
+        guard moving != destination, pages.contains(where: { $0.id == id }),
               pages.contains(where: { $0.id == targetID }) else { return }
-        let page = pages.remove(at: from)
-        let target = pages.firstIndex { $0.id == targetID }!
-        pages.insert(page, at: target + (after ? 1 : 0))
+        let moved = moving.compactMap { id in pages.first { $0.id == id } }
+        var remaining = pages.filter { !moving.contains($0.id) }
+        let targets = remaining.indices.filter { destination.contains(remaining[$0].id) }
+        guard let target = after ? targets.last : targets.first else { return }
+        remaining.insert(contentsOf: moved, at: target + (after ? 1 : 0))
+        pages = remaining
         onStateChange?()
     }
 

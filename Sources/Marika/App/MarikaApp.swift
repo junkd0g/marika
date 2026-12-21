@@ -296,7 +296,9 @@ struct MarikaCommands: Commands {
                 Button("Reopen Closed Browser Tab") { model.activeBrowser?.reopenClosedTab() }
                     .keyboardShortcut("t", modifiers: [.command, .shift]).disabled(model.activeBrowser?.closedTabs.isEmpty != false)
                 Divider()
-                Button("Open Location…") { model.activeBrowser?.addressFocusRequest = UUID() }.keyboardShortcut("l")
+                Button("Open Location…") {
+                    if let browser = model.activeBrowser { browser.addressFocusRequest = browser.selectedPageID }
+                }.keyboardShortcut("l")
                 Button("Reload Page") { model.activeBrowser?.selectedPage?.reload() }.keyboardShortcut("r")
                 Button("Stop Loading") { model.activeBrowser?.selectedPage?.webView.stopLoading() }
                     .keyboardShortcut(.escape, modifiers: []).disabled(model.activeBrowser?.selectedPage?.isLoading != true)

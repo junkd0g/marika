@@ -1,7 +1,13 @@
-public let marikaCoreVersion = "0.4.0"
+public let marikaCoreVersion = "0.4.1"
 
 public let marikaReleaseNotes = """
 # What's new
+
+- Right-click another project tab and choose **Open in Split View** to work side by side, for example with Code and Terminal. Drag the divider to resize the panes.
+- In **Browser**, use the same command to compare two pages. Each page has its own address bar and history.
+- Switch to another tab and click either half of the pair to return. **Exit Split** leaves both tabs open.
+
+## In 0.4.0
 
 - Marika has a new macOS app icon.
 - In **Terminal**, hold **Control** and press **Tab** to browse recent shells. Each row shows the shell name, starting folder, and process status. Release **Control** to switch or press **Esc** to cancel.

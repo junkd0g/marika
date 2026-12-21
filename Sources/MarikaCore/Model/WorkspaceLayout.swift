@@ -33,9 +33,44 @@ public struct EditorFileState: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// The two live tabs share one position in the tab strip, without changing their original order.
+public struct SplitTabs<ID: Hashable & Codable & Sendable>: Codable, Hashable, Sendable {
+    public let first: ID
+    public let second: ID
+
+    public init(_ first: ID, _ second: ID) {
+        self.first = first
+        self.second = second
+    }
+
+    public func contains(_ id: ID) -> Bool { id == first || id == second }
+    public func other(than id: ID) -> ID? { id == first ? second : id == second ? first : nil }
+
+    public func grouped(_ tabs: [ID]) -> [ID] {
+        var inserted = false
+        return tabs.compactMap { tab in
+            guard contains(tab) else { return tab }
+            guard !inserted else { return nil }
+            inserted = true
+            return first
+        }
+    }
+}
+
 public struct ProjectLayout: Codable, Equatable, Hashable, Sendable {
     public var panel: ProjectPanel = .conversation { didSet { includeTab(panel) } }
-    public var secondary: ProjectPanel? { didSet { if let secondary { includeTab(secondary) } } }
+    public var secondary: ProjectPanel? {
+        didSet {
+            backgroundSplit = nil
+            if let secondary { includeTab(secondary) }
+        }
+    }
+    // A third tab can temporarily cover the split. Its orientation and ratio stay in this layout.
+    private var backgroundSplit: SplitTabs<ProjectPanel>?
+    public var splitTabs: SplitTabs<ProjectPanel>? {
+        secondary.map { SplitTabs(panel, $0) } ?? backgroundSplit
+    }
+    public var tabStrip: [ProjectPanel] { splitTabs?.grouped(openTabs) ?? openTabs }
     public private(set) var openTabs: [ProjectPanel] = [.conversation]
     public var stacked = false
     public var splitFraction = 0.5
@@ -53,7 +88,7 @@ public struct ProjectLayout: Codable, Equatable, Hashable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case panel, secondary, openTabs, showsServiceLogs, stacked, splitFraction, showsInspector, showsNavigator, navigatorWidth
+        case panel, secondary, backgroundSplit, openTabs, showsServiceLogs, stacked, splitFraction, showsInspector, showsNavigator, navigatorWidth
         case files, selectedFile, browserURLs, browserIndex, browserViewport, browserLibrary
         case browserAgentAccessEnabled = "browserAISharingConsent"
     }
@@ -77,6 +112,10 @@ public struct ProjectLayout: Codable, Equatable, Hashable, Sendable {
         browserAgentAccessEnabled = try c.decodeIfPresent(Bool.self, forKey: .browserAgentAccessEnabled) ?? false
         if secondary == panel { secondary = nil }
         normalizeTabs()
+        if secondary == nil, let pair = try c.decodeIfPresent(SplitTabs<ProjectPanel>.self, forKey: .backgroundSplit),
+           pair.first != pair.second, !pair.contains(panel), openTabs.contains(pair.first), openTabs.contains(pair.second) {
+            backgroundSplit = pair
+        }
     }
 
     public mutating func normalizeTabs() {
@@ -87,6 +126,16 @@ public struct ProjectLayout: Codable, Equatable, Hashable, Sendable {
     }
 
     public mutating func openTab(_ tab: ProjectPanel) {
+        if let pair = backgroundSplit, let other = pair.other(than: tab) {
+            panel = tab
+            secondary = other
+            return
+        }
+        if let secondary, tab != panel, tab != secondary {
+            let pair = SplitTabs(panel, secondary)
+            self.secondary = nil
+            backgroundSplit = pair
+        }
         let previous = panel
         let swapping = secondary == tab && tab != previous
         panel = tab
@@ -94,15 +143,22 @@ public struct ProjectLayout: Codable, Equatable, Hashable, Sendable {
         if secondary == panel { secondary = nil }
     }
 
+    public mutating func exitSplit(keeping focused: ProjectPanel?) {
+        if let focused, focused == secondary { panel = focused }
+        secondary = nil
+    }
+
     @discardableResult
     public mutating func closeTab(_ tab: ProjectPanel) -> Bool {
         guard tab != .conversation, let index = openTabs.firstIndex(of: tab) else { return false }
         openTabs.remove(at: index)
+        if backgroundSplit?.contains(tab) == true { backgroundSplit = nil }
         if secondary == tab { secondary = nil }
         if panel == tab {
             let next = secondary ?? openTabs[max(0, index - 1)]
-            secondary = nil
-            panel = next
+            if secondary != nil { secondary = nil }
+            if let pair = backgroundSplit, pair.contains(next) { openTab(pair.first) }
+            else { openTab(next) }
         }
         return true
     }
@@ -123,8 +179,9 @@ public struct ProjectLayout: Codable, Equatable, Hashable, Sendable {
     }
 
     public func adjacentTab(_ offset: Int) -> ProjectPanel {
-        let index = openTabs.firstIndex(of: panel) ?? 0
-        return openTabs[(index + offset % openTabs.count + openTabs.count) % openTabs.count]
+        let tabs = tabStrip
+        let index = tabs.firstIndex(of: panel) ?? 0
+        return tabs[(index + offset % tabs.count + tabs.count) % tabs.count]
     }
 
     /// Put the dragged view at an edge, retaining the other visible view when possible.

@@ -215,6 +215,43 @@
                     ]).serialized(), as: UTF8.self))
                 default: break
                 }
+            case "browserSplitTest":
+                guard let browser = model.activeBrowser, let window = window(), let root = window.contentView,
+                      let left = browser.selectedPage, let right = browser.pages.first(where: { $0 !== left }) else {
+                    throw DriverError("Expected two open pages")
+                }
+                _ = try await left.evaluate("document.body.style.height='3000px'; window.scrollTo(0, 160); return true;")
+                _ = try await right.evaluate("let i=document.createElement('input'); i.id='draft'; i.value='keep'; document.body.append(i); return true;")
+                browser.openSplit(with: right)
+                try await pause(0.4)
+                let a = left.webView.convert(left.webView.bounds, to: nil)
+                let b = right.webView.convert(right.webView.bounds, to: nil)
+                guard browser.visibleSplit == SplitTabs(left.id, right.id), browser.selectedPage === right,
+                      !left.webView.isHidden, !right.webView.isHidden, a.maxX < b.minX, abs(a.width - b.width) <= 1 else {
+                    throw DriverError("Browser split did not show two equal panes: \(a), \(b), split=\(String(describing: browser.visibleSplit))")
+                }
+                if let path = step["path"]?.string { try snapshot(to: path, title: nil) }
+                browser.splitFraction = 0.6
+                try await pause(0.2)
+                guard left.webView.bounds.width > right.webView.bounds.width else { throw DriverError("Browser divider did not resize") }
+                let extra = browser.newPage()
+                guard browser.visibleSplit == nil else { throw DriverError("A third tab joined the pair") }
+                browser.selectAdjacentTab(-1)
+                browser.close(extra)
+                try await pause(0.2)
+                guard browser.visibleSplit != nil, browser.selectedPage === left,
+                      let exit = marker(in: root, named: "browser-exit-split") else { throw DriverError("Missing browser pair") }
+                try await click(right.webView, in: window)
+                guard browser.selectedPage === right else { throw DriverError("Browser pane click failed to focus") }
+                try await click(exit, in: window)
+                try await pause(0.2)
+                guard browser.splitTabs == nil, browser.pages.count == 2, browser.selectedPage === right,
+                      try await right.evaluate("return document.getElementById('draft')?.value") == .string("keep"),
+                      try await left.evaluate("return window.scrollY > 0") == .bool(true) else {
+                    throw DriverError("Exiting the split lost focus, page state or a tab")
+                }
+                browser.selectedPageID = left.id
+                log("Browser split, focus, resizing, tab switching and exit passed")
             case "browserPolishChecks":
                 guard let browser = model.activeBrowser else { throw DriverError("Browser must be selected") }
                 try await BrowserPolishChecks.run(browser)
