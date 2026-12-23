@@ -5,6 +5,19 @@ import MarikaCore
 struct MarikaBrowserMCP {
     static func main() async {
         let environment = ProcessInfo.processInfo.environment
+        let toolKind = environment["MARIKA_TOOL_AGENT_KIND"].flatMap(ToolAgentScope.Kind.init(rawValue:))
+        let definitions: [JSONValue]
+        let instructions: String
+        if let toolKind {
+            definitions = AgentTaskTools.definitions.filter {
+                guard let name = $0["name"]?.string else { return false }
+                return name == "tool_context" || toolKind.actions.contains(name)
+            }
+            instructions = toolKind.instructions
+        } else {
+            definitions = BrowserTools.definitions + AgentTaskTools.definitions.filter { !ToolAgentScope.handles($0["name"]?.string ?? "") }
+            instructions = BrowserTools.instructions + "\n\n" + AgentTaskTools.instructions
+        }
         while let line = readLine() {
             guard let request = try? JSONValue(parsing: Data(line.utf8)), let id = request["id"] else { continue }
             let result: JSONValue
@@ -12,9 +25,9 @@ struct MarikaBrowserMCP {
             case "initialize":
                 result = ["protocolVersion": request["params"]?["protocolVersion"] ?? "2024-11-05",
                           "capabilities": ["tools": [:]], "serverInfo": ["name": "marika-browser", "version": "0.1.0"],
-                          "instructions": .string(BrowserTools.instructions + "\n\n" + AgentTaskTools.instructions)]
+                          "instructions": .string(instructions)]
             case "ping": result = [:]
-            case "tools/list": result = ["tools": .array(BrowserTools.definitions + AgentTaskTools.definitions)]
+            case "tools/list": result = ["tools": .array(definitions)]
             case "resources/list": result = ["resources": []]
             case "prompts/list": result = ["prompts": []]
             case "tools/call": result = await call(request["params"] ?? [:], environment: environment)

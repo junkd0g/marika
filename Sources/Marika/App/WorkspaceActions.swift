@@ -245,7 +245,8 @@ extension AppModel {
         _ = preview(for: project)
         previewProjectID = project.id
     }
-    func runPipeline(_ job: PipelineJob, project: Project, image: String) {
+    @discardableResult func runPipeline(_ job: PipelineJob, project: Project, image: String,
+                                        root: URL? = nil, agentSessionID: UUID? = nil) -> UUID? {
         let runner = projectRuntimeTools[project.id]?.pipeline ?? ProjectPipelineRunner()
         runtimeTools(for: project.id).pipeline = runner
         runner.onFinish = { [weak owner = sharedModel] result in
@@ -254,7 +255,7 @@ extension AppModel {
                 current.pipelineRuns = Array(((current.pipelineRuns ?? []) + [result]).suffix(12))
             }
         }
-        runner.run(job, root: project.url, environment: gitEnvironment, image: image)
+        return runner.run(job, root: root ?? project.url, environment: gitEnvironment, image: image, agentSessionID: agentSessionID)
     }
     func runPreview(for project: Project? = nil, recovering page: BrowserPage? = nil) {
         guard let project = (project ?? selectedProject).flatMap({ self.project(id: $0.id) }) else { return }

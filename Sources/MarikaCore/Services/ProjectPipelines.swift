@@ -10,6 +10,7 @@ public struct PipelineResult: Codable, Hashable, Identifiable, Sendable {
     public var runner: String
     public var status: String
     public var log: String
+    public var agentSessionID: UUID?
 }
 
 public struct PipelineJob: Identifiable, Decodable, Hashable, Sendable {
@@ -75,10 +76,11 @@ public enum PipelineDiscovery {
     public init() {}
 
     private func quote(_ word: String) -> String { "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-    public func run(_ job: PipelineJob, root: URL, environment: [String: String], image: String) {
-        guard active == nil, job.reason == nil else { return }
+    @discardableResult public func run(_ job: PipelineJob, root: URL, environment: [String: String], image: String,
+                                       agentSessionID: UUID? = nil) -> UUID? {
+        guard active == nil, job.reason == nil else { return nil }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let result = PipelineResult(jobID: job.id, image: job.workflow.isEmpty ? nil : image, title: job.workflow.isEmpty ? job.title : job.workflow + " · " + job.job + " · " + job.event, runner: job.workflow.isEmpty ? "Local Mac" : "Docker · " + job.runner, status: "Running", log: "")
+        let result = PipelineResult(jobID: job.id, image: job.workflow.isEmpty ? nil : image, title: job.workflow.isEmpty ? job.title : job.workflow + " · " + job.job + " · " + job.event, runner: job.workflow.isEmpty ? "Local Mac" : "Docker · " + job.runner, status: "Running", log: "", agentSessionID: agentSessionID)
         lastOutputAt = nil
         active = result
         logURL = file
@@ -118,6 +120,7 @@ public enum PipelineDiscovery {
                 }
             }
         } catch { active?.log = error.localizedDescription; finish("Failed to start") }
+        return result.id
     }
     private func refreshLog() {
         guard let logURL, let handle = try? FileHandle(forReadingFrom: logURL) else { return }

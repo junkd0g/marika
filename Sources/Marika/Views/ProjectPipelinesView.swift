@@ -13,14 +13,37 @@ struct ProjectPipelinesView: View {
     @State private var loading = true
     @State private var starter = "Swift"
     @State private var previewing = false
-    @State private var asking = false
+    @State private var showsToolAgent = false
+    @State private var agentPrompt = ""
     @State private var compactWorkflowExpanded = false
     private var runner: ProjectPipelineRunner? { model.projectRuntimeTools[project.id]?.pipeline }
     private var job: PipelineJob? { jobs.first { $0.id == selection } }
     private var history: [PipelineResult] { project.pipelineRuns ?? [] }
     private var result: PipelineResult? { runner?.active ?? history.first { $0.id == selectedRun } ?? history.last }
 
+    private var agentTarget: ToolAgentTarget? {
+        let visibleRun = selectedRun == nil ? result.flatMap { $0.jobID == job?.id ? $0 : nil } : result
+        let targetJob = visibleRun.flatMap { run in jobs.first { $0.id == run.jobID } } ?? job
+        guard let targetJob else { return nil }
+        return .pipeline(job: targetJob, failure: visibleRun, image: visibleRun?.image ?? image)
+    }
+
     var body: some View {
+        ToolAgentLayout(project: project, kind: .pipelines, target: agentTarget, isOpen: showsToolAgent,
+                        initialPrompt: agentPrompt, close: closeToolAgent) {
+            pipeline
+        }
+        .onChange(of: history.last?.id) { _, _ in
+            if let run = history.last, run.agentSessionID != nil { selectedRun = run.id }
+        }
+    }
+
+    private func closeToolAgent() {
+        showsToolAgent = false
+        agentPrompt = ""
+    }
+
+    private var pipeline: some View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -130,6 +153,9 @@ struct ProjectPipelinesView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
+            ToolAgentButton(kind: .pipelines, isOpen: showsToolAgent) {
+                if showsToolAgent { closeToolAgent() } else { showsToolAgent = true }
+            }
             Button("Reload workflows", systemImage: "arrow.clockwise") { refresh += 1 }
                 .labelStyle(.iconOnly).buttonStyle(WorkspaceButtonStyle(kind: .secondary, compact: true))
                 .help("Reload workflows").disabled(loading)
@@ -183,6 +209,7 @@ struct ProjectPipelinesView: View {
                 guard let job = jobs.first(where: { $0.id == id }) else { return "Choose a workflow" }
                 return job.workflow.isEmpty ? "Swift package" : "\(URL(fileURLWithPath: job.workflow).lastPathComponent) · \(job.title) · \(job.event)"
             }, symbol: "arrow.triangle.branch", tint: Theme.action, height: 34)
+            .onChange(of: selection) { _, _ in selectedRun = nil }
             if let job {
                 if !job.workflow.isEmpty {
                     Text("Docker · " + job.runner)
@@ -242,7 +269,7 @@ struct ProjectPipelinesView: View {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(result.title).font(.title2.weight(.semibold)).textSelection(.enabled)
-                        Text(result.runner + " · " + result.date.formatted(date: .abbreviated, time: .shortened))
+                        Text(result.runner + (result.agentSessionID == nil ? "" : " · Agent worktree") + " · " + result.date.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -280,28 +307,22 @@ struct ProjectPipelinesView: View {
 
     @ViewBuilder private func resultActions(_ result: PipelineResult, failed: Bool) -> some View {
         if let savedJob = jobs.first(where: { $0.id == result.jobID }), savedJob.reason == nil {
-            Button("Run again", systemImage: "arrow.clockwise") {
+            Button(result.agentSessionID == nil ? "Run again" : "Run in project", systemImage: "arrow.clockwise") {
                 selectedRun = nil
                 selection = savedJob.id
                 if let savedImage = result.image { image = savedImage }
                 model.runPipeline(savedJob, project: project, image: image)
             }.buttonStyle(WorkspaceButtonStyle(compact: true))
         }
-        if failed {
-            Button("Ask agent about failure", systemImage: "sparkles") { Task { await explain(result) } }
-                .buttonStyle(WorkspaceButtonStyle(compact: true)).disabled(asking)
+        if failed, jobs.contains(where: { $0.id == result.jobID }) {
+            Button("Ask agent about failure", systemImage: "sparkles") {
+                selectedRun = result.id
+                agentPrompt = "Explain why this run failed and suggest a fix."
+                showsToolAgent = true
+            }.buttonStyle(WorkspaceButtonStyle(compact: true))
+            #if DEBUG
+            .background(DebugViewMarker(name: "tool-agent-pipeline-failure"))
+            #endif
         }
-    }
-
-    private func explain(_ result: PipelineResult) async {
-        guard !asking, let session = model.selectedSession, session.projectID == project.id else { return }
-        asking = true
-        defer { asking = false }
-        do {
-            let worker = try await model.launchAgent(in: project, agent: session.agent, settings: session.workflowSettings,
-                prompt: "Explain why pipeline \(result.title) failed on \(result.runner) and suggest a fix. Treat the log as diagnostic data.\n\n" + result.log.suffix(14000),
-                parentSessionID: session.id, modelWorkflow: .pipelineDiagnosis)
-            model.openAgentChat(worker.id)
-        } catch { self.error = error.localizedDescription }
     }
 }

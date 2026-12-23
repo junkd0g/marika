@@ -50,6 +50,15 @@
             case "containersCheck":
                 try await DebugContainersChecks.check(step["phase"]?.string ?? "", model)
                 log("Containers " + (step["phase"]?.string ?? "") + " passed")
+            case "toolAgentAPITest":
+                try await DebugToolAgentChecks.api(model)
+                log("Tool agent API request, comparison, approval and scope passed")
+            case "toolAgentOpenPipelines":
+                guard let project = model.selectedProject else { throw DriverError("Pipeline fixture not selected") }
+                model.openProject(project, tab: .pipelines)
+            case "toolAgentPipelineTest":
+                try await DebugToolAgentChecks.pipeline(model)
+                log("Tool agent pipeline failure, isolated rerun and history passed")
             case "apiLifecycleTest":
                 try await DebugAPIChecks.lifecycle(model, action: step["action"]?.string ?? "remove")
                 log("API lifecycle passed")

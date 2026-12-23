@@ -182,13 +182,13 @@ struct ContainerOperationPrompt: Identifiable {
             detail: target.name + (resource.namespace.isEmpty ? "" : " · namespace " + resource.namespace) + "\n\n" + command.display,
             scope: scope, operation: .command(command, settings.provider == .kubernetes ? resource : nil, target))
     }
-    func submit(_ prompt: ContainerOperationPrompt) {
-        guard !isBusy, prompt.scope == scope else { error = "The target changed. Review the operation again."; return }
+    @discardableResult func submit(_ prompt: ContainerOperationPrompt) -> Task<Void, Never>? {
+        guard !isBusy, prompt.scope == scope else { error = "The target changed. Review the operation again."; return nil }
         if case .apply(let review) = prompt.operation, review.target != target || review.namespace != settings.namespace {
-            error = "The manifest target changed. Review it again."; return
+            error = "The manifest target changed. Review it again."; return nil
         }
         if case .recover(let review) = prompt.operation, review.target != target {
-            error = "The recovery target changed. Review it again."; return
+            error = "The recovery target changed. Review it again."; return nil
         }
         isBusy = true; error = nil; operationTitle = prompt.title; output = ""
         operationTask = Task {
@@ -228,6 +228,7 @@ struct ContainerOperationPrompt: Identifiable {
             isBusy = false; operationTask = nil
             if let failure { self.error = failure }
         }
+        return operationTask
     }
     func loadLogs(_ resource: ContainerResource) {
         do {

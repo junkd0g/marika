@@ -161,6 +161,7 @@ public struct AgentTask: Codable, Equatable, Hashable, Sendable {
     public var modelWorkflowID: String?
     public var automationRunID: UUID?
     public var codeReviewRunID: UUID?
+    public var toolAgentScope: ToolAgentScope?
 
     public init(prompt: String, parentSessionID: UUID? = nil) {
         self.prompt = prompt

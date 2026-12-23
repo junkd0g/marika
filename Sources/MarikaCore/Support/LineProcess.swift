@@ -2,7 +2,7 @@ import Foundation
 
 extension String {
     /// Removes the colour codes CLIs add to their logs.
-    var withoutTerminalCodes: String {
+    public var withoutTerminalCodes: String {
         replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
     }
 }

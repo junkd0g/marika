@@ -89,15 +89,15 @@ import Observation
         } catch { requestErrors[endpoint.id] = error.localizedDescription }
     }
 
-    func send(_ endpoint: APIEndpoint, project: Project, environment: [String: String], compare: Bool = false, snapshot: APIRequestDraft? = nil) {
+    @discardableResult func send(_ endpoint: APIEndpoint, project: Project, environment: [String: String], compare: Bool = false, snapshot: APIRequestDraft? = nil) -> Task<Void, Never>? {
         let key = endpoint.id
-        guard !runningRequests.contains(key), let draft = snapshot ?? drafts[key] else { return }
+        guard !runningRequests.contains(key), let draft = snapshot ?? drafts[key] else { return nil }
         var errors = draft.validationErrors
         if compare {
             var other = draft; other.baseURL = draft.comparisonBaseURL
             errors += other.validationErrors.map { "Comparison: " + $0 }
         }
-        guard errors.isEmpty else { requestErrors[key] = errors.joined(separator: "\n"); return }
+        guard errors.isEmpty else { requestErrors[key] = errors.joined(separator: "\n"); return nil }
         let token = UUID()
         let started = Date()
         requestTokens[key] = token
@@ -126,6 +126,7 @@ import Observation
             requestTokens[key] = nil
             runningDrafts[key] = nil
         }
+        return requestTasks[key]
     }
 
     func cancel(_ id: String) {

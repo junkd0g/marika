@@ -84,14 +84,19 @@ public struct BrowserMCPConfiguration: Sendable {
     public let endpoint: String
     public let token: String
 
-    public init(executable: URL, endpoint: String, token: String) {
+    public let toolKind: ToolAgentScope.Kind?
+
+    public init(executable: URL, endpoint: String, token: String, toolKind: ToolAgentScope.Kind? = nil) {
         self.executable = executable
         self.endpoint = endpoint
         self.token = token
+        self.toolKind = toolKind
     }
 
     public var environment: [String: String] {
-        ["MARIKA_BROWSER_ENDPOINT": endpoint, "MARIKA_BROWSER_TOKEN": token]
+        var values = ["MARIKA_BROWSER_ENDPOINT": endpoint, "MARIKA_BROWSER_TOKEN": token]
+        if let toolKind { values["MARIKA_TOOL_AGENT_KIND"] = toolKind.rawValue }
+        return values
     }
 
     public var claudeConfig: JSONValue {
@@ -103,7 +108,7 @@ public struct BrowserMCPConfiguration: Sendable {
     public var codexArguments: [String] {
         let command = String(decoding: (try? JSONValue.string(executable.path).serialized()) ?? Data(), as: UTF8.self)
         return ["-c", "mcp_servers.marika_browser.command=\(command)",
-                "-c", "mcp_servers.marika_browser.env_vars=[\"MARIKA_BROWSER_ENDPOINT\",\"MARIKA_BROWSER_TOKEN\"]"]
+                "-c", "mcp_servers.marika_browser.env_vars=[" + environment.keys.sorted().map { "\"\($0)\"" }.joined(separator: ",") + "]"]
     }
 }
 

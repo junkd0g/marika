@@ -12,7 +12,7 @@ import time
 import uuid
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--case', choices=['note-create', 'note-edit', 'note-keyboard', 'knowledge', 'requests', 'remove', 'shutdown'])
+parser.add_argument('--case', choices=['note-create', 'note-edit', 'note-keyboard', 'knowledge', 'requests', 'tool-agents', 'remove', 'shutdown'])
 args = parser.parse_args()
 repo = Path(__file__).resolve().parents[1]
 root = Path(tempfile.mkdtemp(prefix='marika-deep-workflows-'))
@@ -49,6 +49,26 @@ def run(case):
     data = fixture / 'data'; data.mkdir()
     project = fixture / 'Product'; project.mkdir()
     (project / 'README.md').write_text('# Product\n')
+    if case == 'tool-agents':
+        (project / 'Sources/Fixture').mkdir(parents=True)
+        (project / 'Tests/FixtureTests').mkdir(parents=True)
+        (project / 'Package.swift').write_text('''// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Fixture", targets: [.target(name: "Fixture"), .testTarget(name: "FixtureTests", dependencies: ["Fixture"])])
+''')
+        (project / 'Sources/Fixture/Fixture.swift').write_text('public let fixture = 1\n')
+        (project / 'Tests/FixtureTests/FixtureTests.swift').write_text('''
+import Foundation
+import XCTest
+final class FixtureTests: XCTestCase {
+    func testRunsFromAgentWorktree() {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("worktree-sentinel").path))
+    }
+}
+''')
+        for command in [['init', '-q'], ['add', '.'], ['-c', 'user.email=test@example.invalid', '-c', 'user.name=Marika', 'commit', '-qm', 'Fixture']]:
+            subprocess.run(['/usr/bin/git', *command], cwd=project, check=True)
     personal = '00000000-0000-0000-0000-000000000001'
     pid, sid, note, first, second = [str(uuid.uuid4()).upper() for _ in range(5)]
     date = '2026-11-09T12:00:00Z'
@@ -58,6 +78,8 @@ def run(case):
             pinned=False, archived=False, createdAt=date, updatedAt=date)])],
         projects=[dict(id=pid, path=str(project), name='Product', spaceID=personal, conversationSessionID=sid,
             layout=dict(showsInspector=False),
+            pipelineRuns=([dict(id=str(uuid.uuid4()), date=date, jobID='/swift/', title='Test, build and verify',
+                runner='Local Mac', status='Failed (exit 1)', log='Missing worktree fixture')] if case == 'tool-agents' else []),
             apiCollection=dict(baseURL=base, endpoints=[dict(name='Slow request', method='GET', path='/slow', source='README.md',
                                                           headers={'X-QA': 'sent-by-marika', 'X-Empty': ''})]),
             knowledge=dict(entries=[dict(id=first, revision=1, updatedAt=date, title='Needle decision', kind='decision', content='First decision'),
@@ -108,6 +130,15 @@ def run(case):
                   s('apiRequestsTest'), s('size', width=900, height=600), s('appearance', dark=True),
                   s('wait', seconds=.3), s('shot', path=str(fixture / 'api-dark.png')),
                   s('appearance', dark=False), s('wait', seconds=.3), s('shot', path=str(fixture / 'api-light.png'))]
+    elif case == 'tool-agents':
+        steps += [s('agentsMock', seconds=60), s('clickMarker', name='sidebar-open-api'),
+                  s('clickMarker', name='tool-agent-open-api'), s('assertMarker', name='tool-agent-pane-api'),
+                  s('toolAgentAPITest'), s('toolAgentOpenPipelines'),
+                  s('assertMarker', name='tool-agent-open-pipelines'),
+                  s('clickMarker', name='tool-agent-pipeline-failure', scroll=True),
+                  s('assertMarker', name='tool-agent-pane-pipelines'),
+                  s('clickMarker', name='tool-agent-send-pipelines'), s('toolAgentPipelineTest'),
+                  s('shot', path=str(fixture / 'tool-agent.png'))]
     else:
         steps += [s('apiLifecycleTest', action=case)]
     steps.append(s('exitWithoutSaving') if case == 'shutdown' else s('quit'))
@@ -117,7 +148,7 @@ def run(case):
         result = subprocess.run([str(repo / '.build/debug/Marika')], cwd=repo,
             env=dict(os.environ, MARIKA_DATA=str(data), MARIKA_DRIVER=str(script), MARIKA_DEMO='1',
                      MARIKA_EDITOR_DEFAULTS_SUITE='app.marika.deep-workflows.' + uuid.uuid4().hex),
-            stdout=out, stderr=subprocess.STDOUT, timeout=60)
+            stdout=out, stderr=subprocess.STDOUT, timeout=90 if case == 'tool-agents' else 60)
     assert result.returncode == 0 and '[driver] FAILED' not in log.read_text(), f'{log}\n{log.read_text()[-3500:]}'
     if case == 'note-keyboard':
         states = [json.loads(line.split('[driver] spaceContent ', 1)[1])['notes'][0]['blocks']
@@ -140,7 +171,7 @@ def run(case):
 
 failures = []
 try:
-    for case in [args.case] if args.case else ['note-create', 'note-edit', 'note-keyboard', 'knowledge', 'requests', 'remove', 'shutdown']:
+    for case in [args.case] if args.case else ['note-create', 'note-edit', 'note-keyboard', 'knowledge', 'requests', 'tool-agents', 'remove', 'shutdown']:
         try:
             run(case)
             print('Passed', case, flush=True)

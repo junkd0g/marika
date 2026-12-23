@@ -14,6 +14,7 @@ final class MarikaSharedState {
     let signIns = Dictionary(uniqueKeysWithValues: AgentKind.availableProviders.map { ($0, AgentSignIn()) })
     @ObservationIgnored let folderAccess = ProjectFolderAccess()
     var workspace = Workspace()
+    var toolAgentRuns: [UUID: ToolAgentRun] = [:]
     var controllers: [UUID: SessionController] = [:]
     var statuses: [AgentKind: AgentStatus] = [:]
     var capabilities: [AgentKind: AgentCapabilities] = [:]

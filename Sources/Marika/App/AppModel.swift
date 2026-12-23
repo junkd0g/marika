@@ -9,6 +9,10 @@ final class AppModel {
     typealias ProjectTab = ProjectPanel
     var updates: AppUpdates { shared.updates }
     var pocket: PocketWorkspace { shared.pocket }
+    var toolAgentRuns: [UUID: ToolAgentRun] {
+        get { shared.toolAgentRuns }
+        set { shared.toolAgentRuns = newValue }
+    }
     var remoteSpaces: RemoteSpaces { shared.remoteSpaces }
     var signIns: [AgentKind: AgentSignIn] { shared.signIns }
 
@@ -350,7 +354,7 @@ final class AppModel {
 
     @discardableResult
     func launchAgent(in project: Project, agent: AgentKind, settings: AgentSettings, prompt: String,
-                     parentSessionID: UUID? = nil, isolated: Bool = true, name: String? = nil, queueID: UUID? = nil, sessionID: UUID = UUID(), ticketLaunch: TicketAgentLaunch? = nil, designImportID: UUID? = nil, images: [ImageAttachment] = [], modelWorkflow: ModelWorkflow? = nil, sharedWorkspace: AgentWorkspace? = nil, automationRunID: UUID? = nil, codeReviewRunID: UUID? = nil) async throws -> SessionController {
+                     parentSessionID: UUID? = nil, isolated: Bool = true, name: String? = nil, queueID: UUID? = nil, sessionID: UUID = UUID(), ticketLaunch: TicketAgentLaunch? = nil, designImportID: UUID? = nil, images: [ImageAttachment] = [], modelWorkflow: ModelWorkflow? = nil, sharedWorkspace: AgentWorkspace? = nil, automationRunID: UUID? = nil, codeReviewRunID: UUID? = nil, toolScope: ToolAgentScope? = nil) async throws -> SessionController {
         #if MARIKA_APP_STORE
         try requireStoreSharing(for: agent)
         #endif
@@ -384,6 +388,7 @@ final class AppModel {
         meta.agentTask?.designImportID = designImportID
         meta.agentTask?.automationRunID = automationRunID
         meta.agentTask?.codeReviewRunID = codeReviewRunID
+        meta.agentTask?.toolAgentScope = toolScope
         let workflow = modelWorkflow ?? meta.modelWorkflow
         meta.agentTask?.modelWorkflowID = workflow.rawValue
         // A launched agent always gets a new chat; reusing an empty chat could replace a draft.
@@ -1105,7 +1110,7 @@ final class AppModel {
         let helper = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("MarikaBrowserMCP")
         let browserConfig: BrowserMCPConfiguration?
         if meta.agentTask?.designImportID == nil, project.runtime == nil, let helper, FileManager.default.isExecutableFile(atPath: helper.path) {
-            browserConfig = try await browser(for: project).agentConfiguration(executable: helper, sessionID: meta.id, reviewOnly: reviewDirectory != nil)
+            browserConfig = try await browser(for: project).agentConfiguration(executable: helper, sessionID: meta.id, reviewOnly: reviewDirectory != nil, toolKind: meta.agentTask?.toolAgentScope?.kind)
         } else { browserConfig = nil }
         var launch = AgentLaunch(
             executable: executable, environment: environment, workingDirectory: workingDirectory,
@@ -1125,6 +1130,14 @@ final class AppModel {
         if reviewDirectory != nil {
             guard browserConfig != nil else { throw AgentError.launchFailed("Install Marika with its agent tool helper to open review snapshots.") }
             launch.projectInstructions = "You are reviewing a saved Git diff. Read it with project_get_code_review, submit your findings with project_publish_code_review, and summarize the result in this chat. Keep the repository read-only."
+            return agentSession(meta.agent, launch: launch)
+        }
+        if let scope = meta.agentTask?.toolAgentScope {
+            guard browserConfig != nil else {
+                throw AgentError.launchFailed("Install Marika with its agent tool helper to use in-tool actions.")
+            }
+            launch.projectInstructions = [scope.kind.instructions, scope.kind == .pipelines ? project.tools?.instructions : nil]
+                .compactMap { $0 }.joined(separator: "\n\n")
             return agentSession(meta.agent, launch: launch)
         }
         launch.runtime = project.runtime
@@ -1171,6 +1184,7 @@ final class AppModel {
 
     func deleteSession(_ id: UUID) {
         unreadableTranscripts.remove(id)
+        shared.toolAgentRuns[id] = nil
         if let meta = workspace.sessions.first(where: { $0.id == id }) { projectRuntimeTools[meta.projectID]?.browser?.closeAgentConnection(id) }
         if let controller = controllers.removeValue(forKey: id) { controller.disconnect() }
         workspace.sessions.removeAll { $0.id == id }

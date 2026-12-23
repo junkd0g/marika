@@ -20,12 +20,25 @@ struct ProjectContainersView: View {
     @State private var form: ContainerFormRequest?
     @State private var namespace = ""
     @State private var compactDetails = false
+    @State private var showsToolAgent = false
     @State private var width: CGFloat = 1000
     @State private var diagnostics: ContainerDiagnosticRequest?
     @State private var recovery: ContainerRecoveryRequest?
     private var compactMonitoring: Bool { width >= 600 && width < 850 && (investigating || [.logs, .metrics].contains(workspace.display)) }
 
+    private var agentTarget: ToolAgentTarget? {
+        guard let target = workspace.target, let selected = workspace.selected else { return nil }
+        return .workload(scope: workspace.scope, target: target, resource: selected)
+    }
+
     var body: some View {
+        ToolAgentLayout(project: project, kind: .containers, target: agentTarget, isOpen: showsToolAgent,
+                        close: { showsToolAgent = false }) {
+            dashboard
+        }
+    }
+
+    private var dashboard: some View {
         VStack(spacing: 0) {
             header
             targets
@@ -81,7 +94,7 @@ struct ProjectContainersView: View {
         }
         .onChange(of: workspace.selectedID) { _, next in
             if investigating { syncLogSource() }
-            else if next != nil, width < 1000, ![ContainerViewMode.logs, .health, .metrics].contains(workspace.display) { compactDetails = true }
+            else if !showsToolAgent, next != nil, width < 1000, ![ContainerViewMode.logs, .health, .metrics].contains(workspace.display) { compactDetails = true }
         }
         .sheet(item: $form) { ContainerCreationSheet(workspace: workspace, request: $0) }
         .sheet(item: $diagnostics) { ContainerDiagnosticsView(workspace: workspace, request: $0) }
@@ -153,6 +166,12 @@ struct ProjectContainersView: View {
                 if compactMonitoring { Text("Containers").font(.system(size: 20, weight: .semibold)).tracking(-0.4) }
                 else { WorkspaceHeading(title: "Containers", subtitle: "Docker and Kubernetes · " + project.name) }
                 Spacer(minLength: 8)
+                if showsToolAgent, width < 1000, workspace.selected != nil, !investigating,
+                   ![ContainerViewMode.logs, .health, .metrics].contains(workspace.display) {
+                    Button("Workload details", systemImage: "sidebar.right") { compactDetails = true }
+                        .labelStyle(.iconOnly).buttonStyle(WorkspaceButtonStyle(compact: true)).help("Workload details")
+                }
+                ToolAgentButton(kind: .containers, isOpen: showsToolAgent) { showsToolAgent.toggle() }
                 if width >= 850 || compactMonitoring { headerActions }
             }
             if width < 850 && !compactMonitoring { headerActions }

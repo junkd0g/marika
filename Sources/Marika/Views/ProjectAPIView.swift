@@ -23,6 +23,7 @@ private struct APIPlaygroundView: View {
     @Environment(AppModel.self) private var model
     let project: Project
     @Bindable var workspace: APIWorkspace
+    @State private var showsToolAgent = false
     @State private var showEnvironment = false
     @State private var showsNewRequest = false
     @State private var quickMethod = "GET"
@@ -79,7 +80,19 @@ private struct APIPlaygroundView: View {
     private var selected: APIRequestItem? { entries.first { $0.id == workspace.selectedRequestID } }
     private var agent: SessionController? { project.apiAgentID.flatMap { model.controllers[$0] } }
 
+    private var agentTarget: ToolAgentTarget? {
+        guard let selected, let draft = workspace.drafts[selected.id] else { return nil }
+        return .api(endpoint: selected.source, draft: draft)
+    }
+
     var body: some View {
+        ToolAgentLayout(project: project, kind: .api, target: agentTarget, isOpen: showsToolAgent,
+                        close: { showsToolAgent = false }) {
+            playground
+        }
+    }
+
+    private var playground: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 header(compact: geometry.size.width < 760)
@@ -173,6 +186,7 @@ private struct APIPlaygroundView: View {
                         .buttonStyle(WorkspaceButtonStyle(compact: true)).disabled(generating)
                 }
             }
+            ToolAgentButton(kind: .api, isOpen: showsToolAgent) { showsToolAgent.toggle() }
             Button("New request", systemImage: "plus") { showsNewRequest = true }
                 .buttonStyle(WorkspaceButtonStyle(kind: .primary, compact: true)).fixedSize()
                 #if DEBUG

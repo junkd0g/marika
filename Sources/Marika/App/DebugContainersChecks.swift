@@ -112,6 +112,39 @@ private actor DebugContainerEngine {
             let commands = await engine.commands
             guard commands.contains(where: { $0.arguments.contains("run") && $0.arguments.contains("127.0.0.1:8080:80") }),
                   workspace.resources.contains(where: { $0.name == "new-container" }) else { throw ContainerHubError("Run form did not execute and refresh") }
+        case "tool-agent":
+            guard let project = model.selectedProject, let web = workspace.resources.first(where: { $0.name == "web" }),
+                  let target = workspace.target else { throw ContainerHubError("Missing agent workload fixture") }
+            workspace.selectedID = web.id
+            let session = try await model.startToolAgent(.workload(scope: workspace.scope, target: target, resource: web),
+                                                         project: project, prompt: "Read the logs and propose a restart.")
+            guard let run = model.toolAgentRuns[session.id] else { throw ContainerHubError("Missing workload agent run") }
+            func call(_ name: String) async -> JSONValue {
+                await DebugToolAgentChecks.call(name, session: session.id, project: project, model: model)
+            }
+            let logs = await call("tool_read_workload")
+            try DebugToolAgentChecks.require(logs["content"]?[0]?["text"]?.string?.contains("Listening on port 80") == true, "Agent lost the selected workload log")
+            _ = await call("tool_propose_restart")
+            guard let first = run.proposal else { throw ContainerHubError("Missing restart approval") }
+            try DebugToolAgentChecks.require(!(await engine.commands).contains { $0.arguments.contains("restart") }, "Restart ran before approval")
+            workspace.changeTarget("remote")
+            model.approveToolAction(first, session: session, project: project)
+            try DebugToolAgentChecks.require(!(await engine.commands).contains { $0.arguments.contains("restart") }, "Restart ran after context changed")
+            workspace.changeTarget(target.id); await workspace.refresh()
+            try await DebugToolAgentChecks.finished {
+                workspace.target?.id == target.id && workspace.inventory.resources.contains { $0.id == web.id }
+            }
+            let replacement = await call("tool_propose_restart")
+            guard let approved = run.proposal else {
+                throw ContainerHubError(replacement["content"]?[0]?["text"]?.string ?? "Missing replacement restart")
+            }
+            model.approveToolAction(approved, session: session, project: project)
+            try await DebugToolAgentChecks.finished { !run.actionRunning }
+            let commands = await engine.commands
+            try DebugToolAgentChecks.require(commands.contains { $0.arguments.contains("restart") && $0.arguments.contains(web.uid) && $0.arguments.contains(target.id) },
+                                             "Agent restart used the wrong engine or workload")
+            workspace.selectedID = web.id
+            session.interrupt()
         case "workflow":
             guard let web = workspace.resources.first(where: { $0.name == "web" }) else { throw ContainerHubError("Missing web fixture") }
             let stop = try workspace.resourcePrompt("stop", resource: web)
