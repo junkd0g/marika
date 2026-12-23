@@ -90,8 +90,8 @@ extension DebugDriver {
         log("Remote Space frame delivered")
         let point = contextButton.convert(NSPoint(x: contextButton.bounds.midX, y: contextButton.bounds.midY), to: nil)
         var press = RemoteSpaceInput(.leftDown)
-        press.x = point.x / hostWindow.frame.width
-        press.y = 1 - point.y / hostWindow.frame.height
+        press.x = Double(point.x / hostWindow.frame.width)
+        press.y = 1.0 - Double(point.y / hostWindow.frame.height)
         press.clickCount = 1
         var release = RemoteSpaceInput(.leftUp)
         release.x = press.x; release.y = press.y; release.clickCount = 1

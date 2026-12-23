@@ -1,7 +1,14 @@
-public let marikaCoreVersion = "0.4.1"
+public let marikaCoreVersion = "0.4.2"
 
 public let marikaReleaseNotes = """
 # What's new
+
+- Select a job, request, or workload and click **Agent** to start a task with the project's configured model.
+- In **Pipelines**, diagnose a failure, make a fix in an isolated Git worktree, and rerun the job there.
+- In **API Client**, run the selected request or compare two environments. Writes and comparisons require approval.
+- In **Containers**, inspect workload status, events, and logs. Approve a proposed restart in the same pane.
+
+## In 0.4.1
 
 - Right-click another project tab and choose **Open in Split View** to work side by side, for example with Code and Terminal. Drag the divider to resize the panes.
 - In **Browser**, use the same command to compare two pages. Each page has its own address bar and history.
