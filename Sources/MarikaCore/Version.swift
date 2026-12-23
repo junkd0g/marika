@@ -1,7 +1,12 @@
-public let marikaCoreVersion = "0.4.2"
+public let marikaCoreVersion = "0.4.3"
 
 public let marikaReleaseNotes = """
 # What's new
+
+- Click **Agent** beside Browser’s address bar to ask about the selected page or give the agent a task.
+- The agent opens its own tab for site interactions. Use **Show agent tab** to follow along or **Take over** to pause its control.
+
+## In 0.4.2
 
 - Select a job, request, or workload and click **Agent** to start a task with the project's configured model.
 - In **Pipelines**, diagnose a failure, make a fix in an isolated Git worktree, and rerun the job there.
