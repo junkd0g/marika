@@ -11,13 +11,14 @@ struct ProjectBrowserView: View {
     @State private var detectedPreview: PreviewConfiguration?
     @State private var hoveredTab: UUID?
     @State private var showsPreviewLogs = false
+    @State private var showsToolAgent = false
     @State private var dragStart: CGFloat?
 
     private func chooseAgentAccess() {
         if browser.agentAccessEnabled { browser.agentAccessEnabled = false; return }
         let alert = NSAlert()
         alert.messageText = "Share this project’s browser with AI agents?"
-        alert.informativeText = "When you use Codex (OpenAI) or Claude (Anthropic), their browser tools can read page text, URLs and screenshots from any tab in this project, including signed-in pages, and can interact with those pages. Your choice is saved for this project. Turn Agent access off at any time."
+        alert.informativeText = "Browser tools can share page text, addresses, and screenshots with your chosen AI provider, including content from signed-in pages in this project. Agents can also interact with sites in their own tabs. Your choice is saved for this project. You can turn sharing off at any time."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Allow sharing")
         if alert.runModal() == .alertSecondButtonReturn { browser.agentAccessEnabled = true }
@@ -34,6 +35,15 @@ struct ProjectBrowserView: View {
     }
 
     var body: some View {
+        let target = browser.toolAgentSource.map { ToolAgentTarget.browser($0) }
+        let enableSharing: (() -> Void)? = browser.agentAccessEnabled ? nil : { chooseAgentAccess() }
+        return ToolAgentLayout(project: project, kind: .browser, target: target, isOpen: showsToolAgent,
+                               enableBrowserSharing: enableSharing, close: { showsToolAgent = false }) {
+            browserContent
+        }
+    }
+
+    private var browserContent: some View {
         VStack(spacing: 0) {
             if project.previewConfiguration != nil || detectedPreview != nil || model.projectRuntimeTools[project.id]?.preview != nil {
                 previewBar
@@ -73,7 +83,8 @@ struct ProjectBrowserView: View {
                     let paneWidth = split == nil || !visible ? width : right ? available - left : left
                     BrowserPagePane(browser: browser, project: project, page: page, isVisible: visible,
                                     width: paneWidth, detectedPreview: detectedPreview,
-                                    chooseAgentAccess: chooseAgentAccess, attachScreenshot: attachScreenshot)
+                                    chooseAgentAccess: chooseAgentAccess, attachScreenshot: attachScreenshot,
+                                    showsToolAgent: showsToolAgent, toggleToolAgent: { showsToolAgent.toggle() })
                         .frame(width: paneWidth, height: geometry.size.height)
                         .background {
                             if visible && split != nil {
@@ -284,6 +295,8 @@ private struct BrowserPagePane: View {
     let detectedPreview: PreviewConfiguration?
     let chooseAgentAccess: () -> Void
     let attachScreenshot: () -> Void
+    let showsToolAgent: Bool
+    let toggleToolAgent: () -> Void
     private var selected: Bool { browser.selectedPageID == page.id }
     @State private var showsDownloads = false
     @State private var address = ""
@@ -411,6 +424,7 @@ private struct BrowserPagePane: View {
                         }
                     }
             }
+            if selected { ToolAgentButton(kind: .browser, isOpen: showsToolAgent, action: toggleToolAgent) }
             browserMenu
                 .popover(isPresented: $showsDownloads, arrowEdge: .bottom) { downloadsPanel }
         }

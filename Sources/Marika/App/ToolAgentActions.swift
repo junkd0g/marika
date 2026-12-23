@@ -3,12 +3,15 @@ import MarikaCore
 import Observation
 
 enum ToolAgentTarget {
+    case browser(BrowserAgentSource)
     case pipeline(job: PipelineJob, failure: PipelineResult?, image: String)
     case api(endpoint: APIEndpoint, draft: APIRequestDraft)
     case workload(scope: String, target: ContainerTarget, resource: ContainerResource)
 
     var scope: ToolAgentScope {
         switch self {
+        case .browser(let source):
+            ToolAgentScope(kind: .browser, label: source.label)
         case .pipeline(let job, _, _):
             ToolAgentScope(kind: .pipelines, label: job.title)
         case .api(let endpoint, let draft):
@@ -48,6 +51,7 @@ extension AppModel {
         let isolated = scope.kind == .pipelines
         var settings = parent.workflowSettings
         settings.mode = isolated ? .ask : .plan
+        if case .browser(let source) = target { try browser(for: project).bindToolAgent(id, source: source) }
         toolAgentRuns[id] = ToolAgentRun(target: target)
         do {
             return try await launchAgent(in: project, agent: parent.agent, settings: settings,
@@ -56,15 +60,29 @@ extension AppModel {
                                          modelWorkflow: isolated ? .pipelineDiagnosis : .chat, toolScope: scope)
         } catch {
             toolAgentRuns[id] = nil
+            if scope.kind == .browser { projectRuntimeTools[project.id]?.browser?.closeAgentConnection(id) }
             throw error
         }
     }
 
-    func performToolAgentAction(_ name: String, caller: SessionMeta, project: Project) async throws -> JSONValue {
+    func performToolAgentAction(_ request: JSONValue, caller: SessionMeta, project: Project) async throws -> JSONValue {
         guard let scope = caller.agentTask?.toolAgentScope,
               let run = toolAgentRuns[caller.id], run.target.scope == scope,
               controllers[caller.id]?.isBusy == true else {
             throw AgentError.launchFailed("Open the tool and start a task from its current selection.")
+        }
+        let name = request["name"]?.string ?? ""
+        if scope.kind == .browser {
+            guard let browser = projectRuntimeTools[project.id]?.browser, browser.agentAccessEnabled else {
+                throw AgentError.launchFailed("Enable Browser sharing to continue this task.")
+            }
+            if name == "tool_context" {
+                return await browser.performRecordedTool(["name": "browser_snapshot"], sessionID: caller.id)
+            }
+            guard BrowserTools.definitions.contains(where: { $0["name"]?.string == name }) else {
+                throw AgentError.launchFailed("This action is unavailable in Browser.")
+            }
+            return await browser.performRecordedTool(request, sessionID: caller.id)
         }
         let message: String
         switch (name, run.target) {
@@ -146,6 +164,8 @@ extension AppModel {
     private func toolAgentContext(_ run: ToolAgentRun, project: Project) async throws -> String {
         let label = run.target.scope.label
         switch run.target {
+        case .browser:
+            throw AgentError.launchFailed("Read the selected page in Browser.")
         case .pipeline(let job, let failure, _):
             if let id = run.pipelineRunID {
                 let runner = projectRuntimeTools[project.id]?.pipeline

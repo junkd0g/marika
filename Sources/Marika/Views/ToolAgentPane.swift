@@ -23,6 +23,7 @@ struct ToolAgentLayout<Content: View>: View {
     let target: ToolAgentTarget?
     let isOpen: Bool
     var initialPrompt = ""
+    var enableBrowserSharing: (() -> Void)? = nil
     let close: () -> Void
     @ViewBuilder let content: () -> Content
 
@@ -35,7 +36,8 @@ struct ToolAgentLayout<Content: View>: View {
                 if isOpen {
                     Rectangle().fill(Color(nsColor: .separatorColor))
                         .frame(width: sideBySide ? 1 : nil, height: sideBySide ? nil : 1)
-                    ToolAgentPane(project: project, kind: kind, target: target, initialPrompt: initialPrompt, close: close)
+                    ToolAgentPane(project: project, kind: kind, target: target, initialPrompt: initialPrompt,
+                                  enableBrowserSharing: enableBrowserSharing, close: close)
                         .frame(width: sideBySide ? min(395, max(310, geometry.size.width * 0.37)) : nil,
                                height: sideBySide ? nil : min(360, geometry.size.height * 0.53))
                 }
@@ -50,6 +52,7 @@ private struct ToolAgentPane: View {
     let kind: ToolAgentScope.Kind
     let target: ToolAgentTarget?
     let initialPrompt: String
+    let enableBrowserSharing: (() -> Void)?
     let close: () -> Void
     @State private var startsNew = false
     @State private var prompt = ""
@@ -96,6 +99,18 @@ private struct ToolAgentPane: View {
                     .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
+            if let session, kind == .browser, let browser = model.projectRuntimeTools[project.id]?.browser,
+               let page = browser.ownedPage(for: session.id), browser.selectedPageID != page.id {
+                Button("Show agent tab", systemImage: "arrow.up.right.square") { browser.selectedPageID = page.id }
+                    .buttonStyle(WorkspaceButtonStyle(compact: true)).padding(.bottom, 8)
+            }
+            if let enableBrowserSharing {
+                Button("Allow Browser sharing…", systemImage: "lock.open", action: enableBrowserSharing)
+                    .buttonStyle(WorkspaceButtonStyle(compact: true)).padding(.bottom, 8)
+                    #if DEBUG
+                    .background(DebugViewMarker(name: "tool-agent-browser-sharing"))
+                    #endif
+            }
             if let error {
                 Text(error).font(.caption).foregroundStyle(Theme.attention)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 5)
@@ -127,6 +142,7 @@ private struct ToolAgentPane: View {
         case .pipelines: "Select a workflow job to give the agent a target."
         case .api: "Select a request to give the agent a target."
         case .containers: "Select a workload to give the agent a target."
+        case .browser: "Open a page in a Browser tab to give the agent a target."
         }
     }
 
@@ -135,6 +151,7 @@ private struct ToolAgentPane: View {
         case .pipelines: "Diagnose a failure, make a fix in an isolated worktree, or rerun the selected job."
         case .api: "Send this request or compare responses from two configured environments."
         case .containers: "Inspect workload status, events, and logs, or ask the agent to propose a restart."
+        case .browser: "Ask about this page or give the agent a task. It opens its own tab to interact with the site."
         }
     }
 
@@ -186,7 +203,7 @@ private struct ToolAgentPane: View {
         let input = Binding(get: { session?.draft ?? prompt }, set: {
             if let session { session.draft = $0 } else { prompt = $0 }
         })
-        let enabled = !launching && !busy && run?.proposal == nil && run?.actionRunning != true && (session != nil || target != nil)
+        let enabled = enableBrowserSharing == nil && !launching && !busy && run?.proposal == nil && run?.actionRunning != true && (session != nil || target != nil)
         return VStack(alignment: .leading, spacing: 8) {
             Divider()
             TextField(session == nil ? "What should the agent do?" : "Follow up…", text: input, axis: .vertical)

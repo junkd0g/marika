@@ -84,6 +84,71 @@ import MarikaCore
         }
     }
 
+    static func toolAgent(_ model: AppModel) async throws {
+        guard DebugFixtureSettings.value("MARIKA_DATA") != nil, let project = model.selectedProject else {
+            throw BrowserError.message("Use an isolated Browser Agent fixture.")
+        }
+        let browser = model.browser(for: project)
+        try await DebugToolAgentChecks.finished { browser.selectedPage?.isLoading == false }
+        guard let source = browser.toolAgentSource, let sourcePage = browser.selectedPage else {
+            throw BrowserError.message("Browser Agent has no selected page.")
+        }
+        let count = model.workspace.sessions.count
+        let blocked = try? await model.startToolAgent(.browser(source), project: project, prompt: "Read this page.")
+        try DebugToolAgentChecks.require(blocked == nil && model.workspace.sessions.count == count, "An agent launched without Browser sharing")
+        browser.agentAccessEnabled = true
+        defer { browser.agentAccessEnabled = false }
+        let session = try await model.startToolAgent(.browser(source), project: project, prompt: "Read this page and inspect the layout.")
+        defer { session.interrupt(); browser.closeAgentConnection(session.id) }
+        let bridge = try await browser.agentConfiguration(executable: URL(fileURLWithPath: "/usr/bin/false"),
+                                                          sessionID: session.id, toolKind: .browser)
+        func call(_ name: String, _ parameters: JSONValue = [:]) async throws -> JSONValue {
+            var request = URLRequest(url: URL(string: bridge.endpoint)!)
+            request.httpMethod = "POST"
+            request.setValue("Bearer " + bridge.token, forHTTPHeaderField: "Authorization")
+            request.httpBody = try JSONValue.object(["name": .string(name), "arguments": parameters]).serialized()
+            request.timeoutInterval = 20
+            let (data, _) = try await URLSession.shared.data(for: request)
+            return try JSONValue(parsing: data)
+        }
+        let other = browser.newPage(url: project.url.appendingPathComponent("other.html"))
+        defer { browser.close(other, remember: false) }
+        try await DebugToolAgentChecks.finished { !other.isLoading }
+        let initial = try await call("tool_context")
+        let text = initial["content"]?[0]?["text"]?.string ?? ""
+        try DebugToolAgentChecks.require(initial["isError"]?.bool == false && text.contains("Browser access fixture") &&
+                                         !text.contains("Unrelated browser page"), "Tool context followed the user to another tab")
+        let tabs = try await call("browser_tabs")
+        try DebugToolAgentChecks.require(tabs["content"]?[0]?["text"]?.string?.contains(other.id.uuidString) == false,
+                                         "Browser Agent listed another manual tab")
+        let forbidden = try await call("browser_select_tab", ["id": .string(other.id.uuidString)])
+        try DebugToolAgentChecks.require(forbidden["isError"]?.bool == true, "Browser Agent selected another manual tab")
+        let scrollManual = try await call("browser_scroll", ["pixels": 100])
+        try DebugToolAgentChecks.require(scrollManual["isError"]?.bool == true, "Browser Agent changed a manual tab")
+        let opened = try await call("browser_open_agent_tab", ["url": .string(source.url.absoluteString)])
+        guard opened["isError"]?.bool == false, let owned = browser.ownedPage(for: session.id) else {
+            throw BrowserError.message("Browser Agent did not open its own tab.")
+        }
+        defer { browser.close(owned, remember: false) }
+        let scrolled = try await call("browser_scroll", ["pixels": 100])
+        try DebugToolAgentChecks.require(scrolled["isError"]?.bool == false && browser.selectedPage === other,
+                                         "Agent tab actions changed the active manual tab")
+        browser.setAgentPaused(true, pageID: owned.id)
+        let paused = try await call("browser_snapshot")
+        try DebugToolAgentChecks.require(paused["isError"]?.bool == true, "Takeover did not pause Browser Agent access")
+        browser.setAgentPaused(false, pageID: owned.id)
+        browser.agentAccessEnabled = false
+        let disabled = try await call("browser_snapshot")
+        try DebugToolAgentChecks.require(disabled["isError"]?.bool == true, "Turning sharing off did not block Browser Agent")
+        browser.agentAccessEnabled = true
+        browser.close(owned, remember: false)
+        sourcePage.load(other.url!)
+        try await DebugToolAgentChecks.finished { !sourcePage.isLoading }
+        let changed = try await call("tool_context")
+        try DebugToolAgentChecks.require(changed["isError"]?.bool == true, "Browser Agent read a replacement page in its source tab")
+        sourcePage.load(source.url)
+    }
+
     static func restored(_ model: AppModel) throws {
         guard let project = model.selectedProject, model.projectTabs[project.id] == .browser,
               model.projectRuntimeTools[project.id]?.browser?.agentAccessEnabled == false else {

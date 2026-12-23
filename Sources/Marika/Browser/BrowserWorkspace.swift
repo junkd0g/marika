@@ -3,6 +3,20 @@ import MarikaCore
 import Observation
 import WebKit
 
+struct BrowserAgentSource {
+    let pageID: UUID
+    let url: URL
+    let revision: Int
+
+    var label: String {
+        url.isFileURL ? url.lastPathComponent : (url.host ?? "Selected page")
+    }
+
+    @MainActor func matches(_ page: BrowserPage) -> Bool {
+        page.id == pageID && page.url == url && page.navigationRevision == revision
+    }
+}
+
 @MainActor
 @Observable
 final class BrowserWorkspace {
@@ -27,6 +41,7 @@ final class BrowserWorkspace {
     }
     private(set) var agentTabs: [UUID: AgentTab] = [:]
     private var selectedAgentTabs: [UUID: UUID] = [:]
+    @ObservationIgnored private var toolAgentSources: [UUID: BrowserAgentSource] = [:]
     var selectedPageID: UUID? {
         willSet {
             // Resign before SwiftUI hides the old WebKit host during a tab switch.
@@ -166,9 +181,39 @@ final class BrowserWorkspace {
         if paused { pages.first { $0.id == pageID }?.webView.stopLoading() }
     }
 
+    var toolAgentSource: BrowserAgentSource? {
+        guard let page = selectedPage, agentTabs[page.id] == nil, let url = page.url else { return nil }
+        return BrowserAgentSource(pageID: page.id, url: url, revision: page.navigationRevision)
+    }
+
+    func bindToolAgent(_ id: UUID, source: BrowserAgentSource) throws {
+        guard agentAllowed(source.url) else {
+            throw BrowserError.message("Enable Browser sharing to start a task on this page.")
+        }
+        guard let page = pages.first(where: { source.matches($0) }), agentTabs[page.id] == nil else {
+            throw BrowserError.message("This page changed. Select it again and start a new task.")
+        }
+        guard !page.isLoading else { throw BrowserError.message("Wait for this page to load before starting a task.") }
+        toolAgentSources[id] = source
+    }
+
+    func ownedPage(for sessionID: UUID) -> BrowserPage? {
+        pages.last { agentTabs[$0.id]?.sessionID == sessionID }
+    }
+
     private func selectedToolPage(for sessionID: UUID?) -> BrowserPage? {
-        if let sessionID, let id = selectedAgentTabs[sessionID] { return pages.first { $0.id == id } }
+        if let sessionID {
+            if let id = selectedAgentTabs[sessionID] { return pages.first { $0.id == id } }
+            if let source = toolAgentSources[sessionID] { return pages.first { source.matches($0) } }
+        }
         return selectedPage
+    }
+
+    private func canSelect(_ page: BrowserPage, as sessionID: UUID?) -> Bool {
+        guard let sessionID, let source = toolAgentSources[sessionID] else {
+            return agentTabs[page.id] == nil || agentTabs[page.id]?.sessionID == sessionID
+        }
+        return source.matches(page) || agentTabs[page.id]?.sessionID == sessionID
     }
 
     private func canRead(_ page: BrowserPage, as sessionID: UUID?) -> Bool {
@@ -312,7 +357,7 @@ final class BrowserWorkspace {
         return try await task.value
     }
 
-    private func performRecordedTool(_ request: JSONValue, sessionID: UUID?) async -> JSONValue {
+    func performRecordedTool(_ request: JSONValue, sessionID: UUID?) async -> JSONValue {
         guard let sessionID else { return await performTool(request) }
         guard activeAgentBrowserCalls.insert(sessionID).inserted else {
             return BrowserTools.text("Wait for the previous browser tool call to finish, then retry.", error: true)
@@ -323,12 +368,12 @@ final class BrowserWorkspace {
         let result = await performTool(request, sessionID: sessionID) { usedPage = $0 }
         let name = request["name"]?.string ?? ""
         if result["isError"]?.bool != true, let page = usedPage, let url = page.url,
-           agentAllowed(url), canRead(page, as: sessionID), revision == accessRevision {
+           agentAllowed(url), canSelect(page, as: sessionID), canRead(page, as: sessionID), revision == accessRevision {
             let tabRevision = agentTabs[page.id]?.revision
             let navigationRevision = page.navigationRevision
             guard let screenshot = try? await page.screenshot(), pages.contains(where: { $0 === page }),
                   page.navigationRevision == navigationRevision, page.url == url, revision == accessRevision,
-                  canRead(page, as: sessionID), agentTabs[page.id]?.revision == tabRevision else { return result }
+                  canSelect(page, as: sessionID), canRead(page, as: sessionID), agentTabs[page.id]?.revision == tabRevision else { return result }
             // Keep arguments, typed text, query parameters and fragments out of the activity log.
             var publicURL = URLComponents(url: url, resolvingAgainstBaseURL: false)
             publicURL?.query = nil; publicURL?.fragment = nil; publicURL?.user = nil; publicURL?.password = nil
@@ -348,6 +393,7 @@ final class BrowserWorkspace {
         bridges.removeValue(forKey: key)?.stop()
         configurations[key] = nil
         selectedAgentTabs[sessionID] = nil
+        toolAgentSources[sessionID] = nil
         for id in agentTabs.keys.filter({ agentTabs[$0]?.sessionID == sessionID }) {
             agentTabs[id] = nil
         }
@@ -362,6 +408,7 @@ final class BrowserWorkspace {
         configurations.removeAll()
         agentTabs.removeAll()
         selectedAgentTabs.removeAll()
+        toolAgentSources.removeAll()
         recordingPage = nil
         for page in pages { page.stop() }
     }
@@ -372,7 +419,7 @@ final class BrowserWorkspace {
             let arguments = request["arguments"] ?? [:]
             if name == "browser_tabs" {
                 return BrowserTools.text(String(decoding: try JSONValue.array(pages.filter {
-                    agentTabs[$0.id] == nil || agentTabs[$0.id]?.sessionID == sessionID
+                    canSelect($0, as: sessionID)
                 }.map { page in
                     let visible = canRead(page, as: sessionID) && page.url.map(agentAllowed) == true
                     return ["id": .string(page.id.uuidString),
@@ -385,7 +432,7 @@ final class BrowserWorkspace {
             let revision = accessRevision
             if name == "browser_select_tab" {
                 guard let id = arguments["id"]?.string.flatMap(UUID.init(uuidString:)),
-                      let page = pages.first(where: { $0.id == id }), canRead(page, as: sessionID) else {
+                      let page = pages.first(where: { $0.id == id }), canSelect(page, as: sessionID), canRead(page, as: sessionID) else {
                     throw BrowserError.message("Unknown browser tab ID.")
                 }
                 if let sessionID { selectedAgentTabs[sessionID] = id }
@@ -414,7 +461,8 @@ final class BrowserWorkspace {
                     (selectedPage ?? newPage()).load(url)
                 }
             }
-            guard let page = selectedToolPage(for: sessionID), canRead(page, as: sessionID), let url = page.url else {
+            guard let page = selectedToolPage(for: sessionID), canSelect(page, as: sessionID),
+                  canRead(page, as: sessionID), let url = page.url else {
                 throw BrowserError.message("Open an available page in Browser first.")
             }
             guard agentAllowed(url) else { throw BrowserError.message("This address is not supported by the project browser.") }
@@ -431,7 +479,7 @@ final class BrowserWorkspace {
             }
             func checkAccess() throws {
                 guard revision == accessRevision, selectedToolPage(for: sessionID) === page, page.url.map(agentAllowed) == true,
-                      canRead(page, as: sessionID), agentTabs[page.id]?.revision == tabRevision else {
+                      canSelect(page, as: sessionID), canRead(page, as: sessionID), agentTabs[page.id]?.revision == tabRevision else {
                     throw BrowserError.message("The browser page or sharing permission changed.")
                 }
             }

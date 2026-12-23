@@ -13,7 +13,7 @@ extension AppModel {
             let name = request["name"]?.string ?? ""
             let args = request["arguments"] ?? [:]
             if caller.agentTask?.toolAgentScope != nil || ToolAgentScope.handles(name) {
-                return try await performToolAgentAction(name, caller: caller, project: project)
+                return try await performToolAgentAction(request, caller: caller, project: project)
             }
             if caller.agentTask?.codeReviewRunID != nil || name == "project_get_code_review" || name == "project_publish_code_review" {
                 guard ["project_get_code_review", "project_publish_code_review"].contains(name),

@@ -9,10 +9,11 @@ struct MarikaBrowserMCP {
         let definitions: [JSONValue]
         let instructions: String
         if let toolKind {
-            definitions = AgentTaskTools.definitions.filter {
+            let scoped = AgentTaskTools.definitions.filter {
                 guard let name = $0["name"]?.string else { return false }
                 return name == "tool_context" || toolKind.actions.contains(name)
             }
+            definitions = toolKind == .browser ? scoped + BrowserTools.definitions : scoped
             instructions = toolKind.instructions
         } else {
             definitions = BrowserTools.definitions + AgentTaskTools.definitions.filter { !ToolAgentScope.handles($0["name"]?.string ?? "") }

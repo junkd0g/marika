@@ -18,6 +18,7 @@ project = root / "Project"
 data.mkdir()
 project.mkdir()
 (project / "index.html").write_text("<!doctype html><title>Browser access fixture</title><h1>Browser access fixture</h1><p>Local test content.</p>")
+(project / "other.html").write_text("<!doctype html><title>Unrelated browser page</title><h1>Unrelated browser page</h1>")
 pid, sid = str(uuid.uuid4()), str(uuid.uuid4())
 date = "2026-11-20T12:00:00Z"
 (data / "workspace.json").write_text(json.dumps(dict(
@@ -44,7 +45,16 @@ if "--prepare" in sys.argv:
     driver.write_text(json.dumps(steps))
     print(json.dumps(dict(root=str(root), data=str(data), project=str(project), driver=str(driver))))
 else:
-    assert "Browser agent access passed" in run("checks", steps + [dict(op="quit")])
+    actions = [
+        dict(op="agentsMock", seconds=30),
+        dict(op="clickMarker", name="tool-agent-open-browser"),
+        dict(op="assertMarker", name="tool-agent-pane-browser"),
+        dict(op="assertMarker", name="tool-agent-browser-sharing"),
+        dict(op="browserToolAgentTest"),
+        dict(op="quit"),
+    ]
+    checks = run("checks", steps + actions)
+    assert "Browser agent access passed" in checks and "Browser Agent toolbar" in checks
     assert "restored after restart" in run("restart", [dict(op="wait", seconds=1), dict(op="browserAgentAccessRestoreTest"), dict(op="quit")])
     workspace = json.loads((data / "workspace.json").read_text())
     assert workspace["projects"][0]["layout"]["browserAISharingConsent"] is False

@@ -10,6 +10,9 @@
             case "browserAgentAccessTest":
                 try await DebugBrowserAccessChecks.run(model)
                 log("Browser agent access passed: all-site default, opt-out, safe addresses, bridge gating, and persistence")
+            case "browserToolAgentTest":
+                try await DebugBrowserAccessChecks.toolAgent(model)
+                log("Browser Agent toolbar, selected page, private tab and permission checks passed")
             case "browserAgentAccessRestoreTest":
                 try DebugBrowserAccessChecks.restored(model)
                 log("Browser agent access restored after restart")
